@@ -325,9 +325,33 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
         }
     };
 
-    const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
+        if (fileInputRef.current) fileInputRef.current.value = "";
         if (!file) return;
+
+        if (file.name.toLowerCase().endsWith(".docx")) {
+            try {
+                const { parseWorldBookFromDocx } = await import("@/lib/worldbook-docx-import");
+                const parsed = await parseWorldBookFromDocx(file);
+                if (parsed) {
+                    persist([parsed, ...books]);
+                    setActiveBookId(parsed.id);
+                } else {
+                    setImportError("Word 文档内容为空，未能提取到有效内容。");
+                }
+            } catch (err) {
+                if (
+                    err instanceof Error &&
+                    (err.message === "DOCX_MISSING_DOCUMENT_XML" || err.message === "DOCX_INVALID_XML")
+                ) {
+                    setImportError("无法解析 Word 文档，请确认文件未损坏且为标准 .docx 格式。");
+                } else {
+                    setImportError("无法解析 Word 世界书文件，格式不正确。");
+                }
+            }
+            return;
+        }
 
         const reader = new FileReader();
         reader.onload = (event) => {
@@ -340,8 +364,8 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
                 } else {
                     setImportError("无法解析世界书文件，格式不正确。");
                 }
-            } catch (e) {
-                if (e instanceof Error && e.message === UNSUPPORTED_IMPORT_FORMAT) {
+            } catch (err) {
+                if (err instanceof Error && err.message === UNSUPPORTED_IMPORT_FORMAT) {
                     setImportError("不支持该世界书格式");
                 } else {
                     setImportError("无法解析世界书文件，格式不正确。");
@@ -349,7 +373,6 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
             }
         };
         reader.readAsText(file);
-        if (fileInputRef.current) fileInputRef.current.value = "";
     };
 
     const handleExport = async (book: WorldBookConfig) => {
@@ -549,7 +572,7 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
 
     return (
         <div ref={wbContainerRef} className="flex flex-col gap-5 h-full">
-            <input type="file" accept=".json" className="hidden" ref={fileInputRef} onChange={handleImport} />
+            <input type="file" accept=".json,.docx,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="hidden" ref={fileInputRef} onChange={handleImport} />
             <input type="file" accept=".json" className="hidden" ref={entryFileInputRef} onChange={handleEntryImportFile} />
             {viewMode === "list" ? (
                 <>
