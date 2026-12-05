@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { Toggle, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 
-const SUPPORTED_VOICE_PROVIDERS = new Set(["Minimax", "OpenAI", "FishAudio", "ElevenLabs"]);
+const SUPPORTED_VOICE_PROVIDERS = new Set(["Minimax", "OpenAI", "FishAudio", "ElevenLabs", "CustomOpenAI"]);
 const MINIMAX_BASE_URL_OPTIONS = [
     { id: "cn", label: "国内版", baseUrl: "https://api.minimaxi.com/v1" },
     { id: "global", label: "海外版", baseUrl: "https://api.minimax.io/v1" },
@@ -32,6 +32,7 @@ const VOICE_PROVIDER_OPTIONS = [
     { value: "MinimaxGlobal", label: "Minimax 语音海外版" },
     { value: "FishAudio", label: "Fish Audio" },
     { value: "ElevenLabs", label: "ElevenLabs" },
+    { value: "CustomOpenAI", label: "自定义（OpenAI 兼容）" },
 ];
 
 const DEFAULT_VOICE_CONFIGS: VoiceApiConfig[] = [
@@ -234,6 +235,7 @@ function providerSelectValue(config: VoiceApiConfig): string {
     if (config.provider === "OpenAI") return "OpenAI";
     if (config.provider === "FishAudio") return "FishAudio";
     if (config.provider === "ElevenLabs") return "ElevenLabs";
+    if (config.provider === "CustomOpenAI") return "CustomOpenAI";
     return config.baseUrl === GLOBAL_MINIMAX_BASE_URL ? "MinimaxGlobal" : "MinimaxCN";
 }
 
@@ -349,6 +351,20 @@ export function VoiceSettings() {
                 enableSTT: false,
             });
             setManualModelIds(prev => ({ ...prev, [id]: false }));
+            setManualVoiceIds(prev => ({ ...prev, [id]: true }));
+            return;
+        }
+        if (providerOption === "CustomOpenAI") {
+            // 自定义 OpenAI 兼容：Base URL / 模型 / 音色全部手填，走服务端代理绕开跨域。
+            updateConfig(id, {
+                provider: "CustomOpenAI",
+                baseUrl: "",
+                model: "tts-1",
+                defaultVoice: "alloy",
+                speechSpeed: 1,
+                enableSTT: false,
+            });
+            setManualModelIds(prev => ({ ...prev, [id]: true }));
             setManualVoiceIds(prev => ({ ...prev, [id]: true }));
             return;
         }
@@ -800,6 +816,40 @@ export function VoiceSettings() {
                                             </>
                                         )}
 
+                                        {config.provider === "CustomOpenAI" && (
+                                            <>
+                                                <div className="flex flex-col gap-1">
+                                                    <label className="menu-desc ml-1">接口地址 (Base URL)</label>
+                                                    <Input
+                                                        type="text"
+                                                        value={config.baseUrl || ""}
+                                                        onChange={(e) => updateConfig(config.id, { baseUrl: e.target.value })}
+                                                        placeholder="https://你的公益站地址/v1"
+                                                    />
+                                                    <span className="menu-desc ml-1">填到 /v1 为止，会自动请求 /audio/speech。走服务端代理，不受跨域限制。</span>
+                                                </div>
+                                                <div className="flex flex-col gap-1">
+                                                    <label className="menu-desc ml-1">语音模型 (TTS Model)</label>
+                                                    <Input
+                                                        type="text"
+                                                        value={config.model || ""}
+                                                        onChange={(e) => updateConfig(config.id, { model: e.target.value })}
+                                                        placeholder="tts-1 / gpt-4o-mini-tts 等，按站点支持填写"
+                                                    />
+                                                </div>
+                                                <div className="flex flex-col gap-1">
+                                                    <label className="menu-desc ml-1">识别模型 (STT Model)</label>
+                                                    <Input
+                                                        type="text"
+                                                        value={config.sttModel || ""}
+                                                        onChange={(e) => updateConfig(config.id, { sttModel: e.target.value })}
+                                                        placeholder="whisper-1（留空使用默认）"
+                                                    />
+                                                    <span className="menu-desc ml-1">通话「按住说话」用它把录音转成文字（非 iOS 设备生效），走同一个接口地址与密钥</span>
+                                                </div>
+                                            </>
+                                        )}
+
                                         {(config.provider === "FishAudio" || config.provider === "ElevenLabs") && (
                                             <>
                                                 <div className="flex flex-col gap-1">
@@ -980,13 +1030,13 @@ export function VoiceSettings() {
                                             <label className="menu-desc ml-1">默认音色 (Default Voice) 或 自定义 Voice ID</label>
                                             <div className="flex flex-col gap-2">
                                                 <div className="flex gap-2">
-                                                    {(manualVoiceIds[config.id] || config.provider === "ElevenLabs" || (config.provider === "FishAudio" && voiceOptionsForConfig(config, fetchedVoices).length === 0)) ? (
+                                                    {(manualVoiceIds[config.id] || config.provider === "ElevenLabs" || config.provider === "CustomOpenAI" || (config.provider === "FishAudio" && voiceOptionsForConfig(config, fetchedVoices).length === 0)) ? (
                                                         <>
                                                             <Input
                                                                 type="text"
                                                                 value={config.defaultVoice}
                                                                 onChange={(e) => updateConfig(config.id, { defaultVoice: e.target.value })}
-                                                                placeholder={config.provider === "OpenAI" ? "alloy" : config.provider === "FishAudio" ? "Fish Audio reference_id" : config.provider === "ElevenLabs" ? "ElevenLabs voice_id" : "male-qn-qingse 或克隆 Voice ID"}
+                                                                placeholder={config.provider === "OpenAI" ? "alloy" : config.provider === "CustomOpenAI" ? "alloy / 站点支持的音色名" : config.provider === "FishAudio" ? "Fish Audio reference_id" : config.provider === "ElevenLabs" ? "ElevenLabs voice_id" : "male-qn-qingse 或克隆 Voice ID"}
                                                                 className="flex-1"
                                                             />
                                                             {(config.provider === "Minimax" || config.provider === "OpenAI" || config.provider === "FishAudio") && <button

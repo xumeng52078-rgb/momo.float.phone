@@ -65,6 +65,33 @@ export async function POST(request: NextRequest) {
         body: JSON.stringify({ text, model_id: model || "eleven_multilingual_v2", voice_settings: { speed } }),
         signal: AbortSignal.timeout(120_000),
       });
+    } else if (provider === "CustomOpenAI") {
+      // 自定义 OpenAI 兼容 TTS：走服务端代理，绕开浏览器跨域限制。
+      // 公益站/中转站通常不开 CORS，浏览器直连必然 Failed to fetch。
+      const baseUrl = clean(body.baseUrl, 500).replace(/\/+$/, "");
+      if (!baseUrl) {
+        return NextResponse.json({ error: "missing_base_url", message: "Base URL 未配置" }, { status: 400 });
+      }
+      const speechSpeed = typeof body.speechSpeed === "number" && Number.isFinite(body.speechSpeed)
+        ? Math.min(2, Math.max(0.5, body.speechSpeed))
+        : undefined;
+      const format = clean(body.responseFormat, 20) || "mp3";
+      response = await fetch(`${baseUrl}/audio/speech`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "audio/mpeg",
+        },
+        body: JSON.stringify({
+          model: model || "tts-1",
+          input: text,
+          voice: voiceId,
+          response_format: format,
+          ...(speechSpeed !== undefined ? { speed: speechSpeed } : {}),
+        }),
+        signal: AbortSignal.timeout(120_000),
+      });
     } else {
       return NextResponse.json({ error: "unsupported_voice_provider", message: "不支持的语音服务商" }, { status: 400 });
     }

@@ -54,7 +54,42 @@ export async function synthesizeSpeech(
         return synthesizeExternalVoice(text, voiceConfig);
     }
 
+    if (provider === "CustomOpenAI") {
+        return synthesizeCustomOpenAI(text, voiceConfig);
+    }
+
     return null;
+}
+
+/**
+ * 自定义 OpenAI 兼容 TTS。
+ * 走服务端 /api/voice/synthesize 代理，避免浏览器直连公益站被 CORS 拦截
+ * （直连失败时浏览器只报 "Failed to fetch"，看不到上游真实原因）。
+ */
+async function synthesizeCustomOpenAI(text: string, config: VoiceApiConfig): Promise<Blob | null> {
+    if (!config.apiKey) throw new Error("自定义语音 API Key 未配置");
+    if (!config.baseUrl?.trim()) throw new Error("自定义语音 Base URL 未配置");
+    if (!config.defaultVoice?.trim()) throw new Error("自定义语音 Voice ID 未配置");
+
+    const response = await fetchWithTimeout("/api/voice/synthesize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            provider: "CustomOpenAI",
+            apiKey: config.apiKey,
+            baseUrl: config.baseUrl,
+            text,
+            voiceId: config.defaultVoice,
+            model: config.model,
+            speechSpeed: config.speechSpeed,
+        }),
+    });
+    if (!response.ok) {
+        const data = await response.json().catch(() => ({})) as { message?: string; error?: string };
+        throw new Error(data.message || data.error || `自定义语音 API 请求失败 (${response.status})`);
+    }
+    const blob = await response.blob();
+    return new Blob([await blob.arrayBuffer()], { type: response.headers.get("content-type") || "audio/mpeg" });
 }
 
 async function synthesizeExternalVoice(text: string, config: VoiceApiConfig): Promise<Blob | null> {
