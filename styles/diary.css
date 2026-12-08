@@ -4354,7 +4354,7 @@
   min-height: min(110px, 19vh);
   max-height: 46vh;
   color: #3a2d3e;
-  font: 400 calc(21px * var(--app-text-scale, 1)) / 1.72 "NoteWall Ximai", var(--app-font-family);
+  font: 400 calc(21px * var(--app-text-scale, 1) * var(--diary-entry-font-scale, 1)) / 1.72 var(--diary-entry-font-family, "NoteWall Ximai", var(--app-font-family));
   overflow-wrap: anywhere;
 }
 .note-reaction-writing p { white-space: pre-wrap; display: inline; margin: 0; }
@@ -4509,3 +4509,5 @@
   cursor: pointer;
 }
 .peek-settings-footer button:disabled { opacity: .58; }
+
+.note-action-field select { min-height: 40px; width: 100%; border: 1px solid var(--c-card-border); border-radius: 8px; padding: 6px 8px; background: var(--c-input); color: var(--c-text); }

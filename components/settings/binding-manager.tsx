@@ -51,6 +51,7 @@ import {
     loadBindingConfig,
     saveBindingConfig,
     getCharacterBinding,
+    mergeGlobalWorldBookIds,
     setCharacterBinding,
     loadApiConfigs,
     loadImageGenerationSettings,
@@ -435,6 +436,10 @@ export function BindingManager() {
 
     const currentSlot = getCurrentSlot();
     const inheritedSlot = getInheritedSlot();
+    const stackGlobalWorldBooks = config.stackGlobalWorldBooks !== false;
+    if (level !== "global" && stackGlobalWorldBooks) {
+        inheritedSlot.worldBookIds = mergeGlobalWorldBookIds(config, inheritedSlot.worldBookIds);
+    }
     const inheritLabel = getInheritLabel();
     const appOverrideEntries = [
         ...CONTENT_APP_IDS
@@ -477,7 +482,9 @@ export function BindingManager() {
             case "voiceConfigId": return "语音合成 API 方案";
             case "presetId": return "提示词预设";
             case "userIdentityId": return "用户身份";
-            case "worldBookIds": return "启用的世界书";
+            case "worldBookIds": return stackGlobalWorldBooks
+                ? level === "global" ? "所有角色共享的世界书" : "与全局世界书叠加"
+                : "启用的世界书";
             case "regexIds": return "启用的正则规则";
         }
     };
@@ -543,7 +550,12 @@ export function BindingManager() {
 
     const getSlotFieldDisplay = (slot: BindingSlot, field: BindingField, emptyText: string): { text: string; isEmpty: boolean; isInherited: boolean } => {
         const current = getSlotFieldValueDisplay(slot, field);
-        if (!current.isEmpty) return { ...current, isInherited: false };
+        if (!current.isEmpty) {
+            const display = field === "worldBookIds" && level !== "global" && stackGlobalWorldBooks
+                ? getSlotFieldValueDisplay({ worldBookIds: mergeGlobalWorldBookIds(config, slot.worldBookIds) }, field)
+                : current;
+            return { ...display, isInherited: false };
+        }
         const inherited = getSlotFieldValueDisplay(inheritedSlot, field);
         if (!inherited.isEmpty) return { text: `继承：${inherited.text}`, isEmpty: false, isInherited: true };
         return { text: emptyText, isEmpty: true, isInherited: false };
@@ -837,6 +849,10 @@ export function BindingManager() {
                         )}
                     </div>
                     <div className="binding-picker-body">
+                        {field === "worldBookIds" && level !== "global" && stackGlobalWorldBooks
+                            && Boolean(config.globalDefaults.worldBookIds?.length) && (
+                            <p className="menu-desc mx-3">全局标记的世界书已自动加入，勾选同一本也只用一份。</p>
+                        )}
                         <div className="binding-sheet-list">
                             {/* 全局层的 API/预设/身份不提供"未设置"（角色/应用层保留"跟随上级"） */}
                             {!(level === "global" && isRequiredGlobalField(field)) && (
@@ -873,6 +889,8 @@ export function BindingManager() {
                                         >
                                             <span className="binding-sheet-check">{selected && <Check size={15} />}</span>
                                             <span className="binding-sheet-option-text">{option.name}</span>
+                                            {field === "worldBookIds" && level !== "global" && stackGlobalWorldBooks
+                                                && config.globalDefaults.worldBookIds?.includes(option.id) && <small>全局</small>}
                                         </button>
                                     );
                                 })

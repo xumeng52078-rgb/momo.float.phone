@@ -1,3 +1,5 @@
+import { isNativeMemorySourceDeleted } from "./memory-source-deletions";
+import { loadNoteReactionMemoryEntries, noteReactionMemoryId } from "./personal-note-reaction-storage";
 import { facingEffectiveSettings, facingTurnText, loadFacingMeetings, loadFacingSettings } from "./facing-storage";
 // lib/short-term-assembler.ts
 // Reads native app data (chat messages, moments posts/comments) and provides
@@ -309,6 +311,9 @@ function* assembleNativeTimeline(
             if (++processedMessages % 100 === 0) yield;
             if (msg.isRetracted) continue;
             if (isPromptHiddenChatMessage(msg)) continue;
+            if (msg.mediaData?.personalNoteReactionId && isNativeMemorySourceDeleted(characterId, {
+                sourceApp: "diary", id: noteReactionMemoryId(msg.mediaData.personalNoteReactionId),
+            })) continue;
             if (options?.afterTimestamp && msg.createdAt <= options.afterTimestamp) continue;
 
             const msgLabel = formatPromptEventLabel("私聊", msg.createdAt, timeAware, timestampOptions);
@@ -703,6 +708,8 @@ function* assembleNativeTimeline(
     }
 
     // ── Diary entries ──
+    entries.push(...loadNoteReactionMemoryEntries(characterId, resolveUserIdentity()?.id ?? null)
+        .filter(entry => !options?.afterTimestamp || entry.timestamp > options.afterTimestamp));
     const diaryEntries = loadDiaryEntries().filter(entry =>
         entry.characterId === characterId
         && (!options?.afterTimestamp || entry.createdAt > options.afterTimestamp)

@@ -41,6 +41,7 @@ import { CheckPhoneApp } from "@/components/checkphone/checkphone-app";
 import { ShoppingApp } from "@/components/shopping/shopping-app";
 import { GameHubApp } from "@/components/game/game-hub-app";
 import { MixologyApp } from "@/components/mixology/mixology-app";
+import { getMixSession, MIX_SESSION_DELETED_EVENT } from "@/lib/mixology/storage";
 import InterviewMagazineApp from "@/components/interview/interview-magazine-app";
 import { CoCreateApp } from "@/components/cocreate/cocreate-app";
 import { AppMarketApp } from "@/components/app-market/app-market-app";
@@ -62,11 +63,13 @@ import {
   PAGE_3_DEFAULT,
   createFolderIconId,
   isFolderIconId,
+  mixSessionIdFromIconId,
+  toMixSessionIconId,
   type DesktopIconId,
   type IconId,
   type IconPosition
 } from "@/lib/desktop-config";
-import { customAppIdFromIconId, isCustomAppIconId, toCustomAppIconId } from "@/lib/custom-app-types";
+import { customAppIdFromIconId, toCustomAppIconId } from "@/lib/custom-app-types";
 import type { InstalledCustomApp } from "@/lib/custom-app-types";
 import {
   registerCustomAppBackgroundToolExecutor,
@@ -109,6 +112,8 @@ import {
 import { GRID_COLS, GRID_ROWS, WIDGET_SIZE_CELLS, WIDGET_CATALOG, type WidgetInstance, type WidgetType } from "@/lib/widget-types";
 import { buildOccupancyGrid, canPlaceWidget, placeWidget, createDefaultWidgets, loadWidgets, saveWidgets, loadDIYTemplates, saveDIYTemplates } from "@/lib/widget-storage";
 import {
+  getAdditionalDesktopIconIds,
+  migrateLegacyDesktopIconId,
   createDefaultDesktopIconLayout,
   getDesktopIconLayoutItems,
   getDesktopPageKey,
@@ -408,24 +413,12 @@ function trimEmptyTrailingPages(layout: DesktopLayout, widgets: WidgetInstance[]
   return next;
 }
 
-function getInstalledCustomIconIds(): Set<string> {
-  return new Set(loadInstalledCustomApps().map(app => toCustomAppIconId(app.id)));
-}
-
-function migrateLegacyDesktopIconId(id: string, customIconIds = getInstalledCustomIconIds()): DesktopIconId | null {
-  if (id === "weibo") return "game";
-  if (id === "fortune") return "interview_magazine";
-  if (id === "forum") return "cocreate";
-  if (isCustomAppIconId(id) && customIconIds.has(id)) return id;
-  return id in ICONS ? id as IconId : null;
-}
-
 /** Validate an IconPosition[] page, dedup by id and position */
-function normalizePageV2(raw: unknown, pageWidgets: WidgetInstance[], folderIds: Set<string> = new Set()): IconPosition[] {
+function normalizePageV2(
+  raw: unknown, pageWidgets: WidgetInstance[], folderIds: Set<string>, additionalIconIds: Set<string>,
+): IconPosition[] {
   if (!Array.isArray(raw)) return [];
 
-  const allKnown = new Set<string>(Object.keys(ICONS));
-  const customIconIds = getInstalledCustomIconIds();
   const seenIds = new Set<DesktopIconId>();
   const seenCells = new Set<string>();
   const widgetOcc = buildWidgetOccupancy(pageWidgets);
@@ -438,8 +431,8 @@ function normalizePageV2(raw: unknown, pageWidgets: WidgetInstance[], folderIds:
     // 文件夹 tile：只认内容表里真实存在的文件夹，防止幽灵 tile
     const iconId = isFolderIconId(id)
       ? (folderIds.has(id) ? id : null)
-      : migrateLegacyDesktopIconId(id, customIconIds);
-    if (!iconId || (!isFolderIconId(iconId) && !allKnown.has(iconId) && !customIconIds.has(iconId))) continue;
+      : migrateLegacyDesktopIconId(id, additionalIconIds);
+    if (!iconId) continue;
     if (seenIds.has(iconId)) continue;
     if (row < 1 || row > GRID_ROWS || col < 1 || col > GRID_COLS) continue;
     const cellKey = `${row},${col}`;
@@ -497,6 +490,7 @@ function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<D
   if (!raw || typeof raw !== "object") return createDefaultDesktopIconLayout(widgets);
   const candidate = raw as Record<string, unknown>;
   const folderIds = new Set(Object.keys(folders));
+  const additionalIconIds = getAdditionalDesktopIconIds();
   const maxPage = Math.max(
     2,
     ...Object.keys(candidate).map(getDesktopPageNumber),
@@ -506,7 +500,7 @@ function normalizeLayout(raw: unknown, widgets: WidgetInstance[], dockIds: Set<D
   for (let page = 1; page <= maxPage; page += 1) {
     const pageKey = getDesktopPageKey(page);
     // Icons that live in the dock must never also appear on a page.
-    layout[pageKey] = normalizePageV2(candidate[pageKey], widgets.filter(w => w.page === page), folderIds)
+    layout[pageKey] = normalizePageV2(candidate[pageKey], widgets.filter(w => w.page === page), folderIds, additionalIconIds)
       .filter((ic) => !dockIds.has(ic.id));
   }
 
@@ -552,7 +546,7 @@ function sanitizeDesktopFolders(
     ...getDesktopIconLayoutItems(layout).map(ic => ic.id),
     ...dock,
   ]);
-  const customIconIds = getInstalledCustomIconIds();
+  const additionalIconIds = getAdditionalDesktopIconIds();
   let changed = false;
   const nextFolders: DesktopFolderMap = {};
   let nextLayout = layout;
@@ -572,7 +566,7 @@ function sanitizeDesktopFolders(
     const members = folder.icons.filter(id =>
       !placedOutside.has(id)
       && !isFolderIconId(id)
-      && (id in ICONS || customIconIds.has(id)));
+      && (id in ICONS || additionalIconIds.has(id)));
     if (members.length !== folder.icons.length) changed = true;
     if (members.length <= 1) {
       // 解散：tile 换成剩下的那个图标（若有）
@@ -1065,6 +1059,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [glassPaintPass, setGlassPaintPass] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeApp, setActiveApp] = useState<DesktopIconId | null>(null);
+  const [storyReturnChatSessionId, setStoryReturnChatSessionId] = useState<string | null>(null);
   const [facingInitMeetingId,setFacingInitMeetingId]=useState<string|null>(null);
   const [customApps, setCustomApps] = useState<InstalledCustomApp[]>([]);
   // 自定义 APP 桌面图标样式偏好（global = 忽略上传图标走全局效果）
@@ -1125,6 +1120,7 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
   const [draftTheme, setDraftTheme] = useState<ThemeProfile>(() => initialThemeProfile ?? readInitialThemeProfile());
   useEffect(() => {
     activeAppRef.current = activeApp;
+    if (activeApp !== "story") setStoryReturnChatSessionId(null);
   }, [activeApp]);
   // Listen for theme CSS updates from 小卷
   useEffect(() => {
@@ -2190,6 +2186,11 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
         customApp,
       };
     }
+    const sessionId = mixSessionIdFromIconId(iconId);
+    if (sessionId) {
+      const session = getMixSession(sessionId);
+      return session ? { ...ICONS.mixology, label: `${session.charName} · ${session.recipe.name}`, customApp: null } : null;
+    }
     return iconId in ICONS ? { ...ICONS[iconId as IconId], customApp: null as InstalledCustomApp | null } : null;
   }, [getCustomAppForIcon]);
 
@@ -2336,6 +2337,12 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
       openCustomAppWithBackgroundUpdateCheck(iconId);
       return;
     }
+    const mixSessionId = mixSessionIdFromIconId(iconId);
+    if (mixSessionId) {
+      if (getMixSession(mixSessionId)) setActiveApp(iconId);
+      else setNotice("这场酒局已删除。");
+      return;
+    }
     const builtinIconId = iconId as IconId;
     const meta = ICONS[builtinIconId];
     if (meta?.path && meta.id === "worldbuilder") {
@@ -2382,6 +2389,62 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
   }, []);
   handleInstallCustomAppToDesktopRef.current = handleInstallCustomAppToDesktop;
 
+  const removeMixSessionShortcut = useCallback((sessionId: string) => {
+    const id = toMixSessionIconId(sessionId);
+    if (!getDesktopIconLayoutItems(layoutRef.current).some(icon => icon.id === id)
+      && !dockRef.current.includes(id)
+      && !Object.values(foldersRef.current).some(folder => folder.icons.includes(id))) return;
+    const next = cloneDesktopLayout(layoutRef.current, widgetsRef.current);
+    for (const page of getDesktopPageKeysForState(next, widgetsRef.current)) {
+      next[page] = next[page].filter(icon => icon.id !== id);
+    }
+    const nextDock = dockRef.current.filter(icon => icon !== id);
+    const nextFolders = Object.fromEntries(Object.entries(foldersRef.current).map(([folderId, folder]) => [
+      folderId, { ...folder, icons: folder.icons.filter(icon => icon !== id) },
+    ]));
+    const sane = sanitizeDesktopFolders(nextFolders, next, nextDock, widgetsRef.current);
+    const trimmed = trimEmptyTrailingPages(sane.layout, widgetsRef.current);
+    layoutRef.current = trimmed;
+    dockRef.current = nextDock;
+    foldersRef.current = sane.folders;
+    setLayout(trimmed);
+    setDock(nextDock);
+    setFolders(sane.folders);
+    setCurrentPageIndex(index => Math.min(index, getDesktopPageKeysForState(trimmed, widgetsRef.current).length - 1));
+    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
+    writeDockLayout(nextDock);
+    writeDesktopFolders(sane.folders);
+  }, []);
+
+  const toggleMixSessionShortcut = useCallback((sessionId: string) => {
+    if (!getMixSession(sessionId)) return;
+    const id = toMixSessionIconId(sessionId);
+    if (getDesktopIconLayoutItems(layoutRef.current).some(icon => icon.id === id)
+      || dockRef.current.includes(id)
+      || Object.values(foldersRef.current).some(folder => folder.icons.includes(id))) {
+      removeMixSessionShortcut(sessionId);
+      return;
+    }
+    const next = cloneDesktopLayout(layoutRef.current, widgetsRef.current);
+    placeIconOnAvailablePage(next, widgetsRef.current, { id, row: 1, col: 1 }, currentPage);
+    const page = getDesktopPageKeysForState(next, widgetsRef.current).find(key => next[key].some(icon => icon.id === id));
+    if (!page) return;
+    const trimmed = trimEmptyTrailingPages(next, widgetsRef.current);
+    layoutRef.current = trimmed;
+    setLayout(trimmed);
+    setCurrentPageIndex(getDesktopPageNumber(page) - 1);
+    kvSet(ICON_LAYOUT_STORAGE_KEY, JSON.stringify(trimmed));
+  }, [currentPage, removeMixSessionShortcut]);
+
+  useEffect(() => {
+    const handleMixSessionDeleted = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      if (typeof id === "string") removeMixSessionShortcut(id);
+    };
+    window.addEventListener(MIX_SESSION_DELETED_EVENT, handleMixSessionDeleted);
+    return () => window.removeEventListener(MIX_SESSION_DELETED_EVENT, handleMixSessionDeleted);
+  }, [removeMixSessionShortcut]);
+
   // Allow other components to switch apps via custom event
   const [chatInitSessionId, setChatInitSessionId] = useState<string | null>(null);
   const [activeChatSession, setActiveChatSession] = useState<ChatSession | null>(null);
@@ -2415,6 +2478,8 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
           setResourcesInitialPage(detail.resourcePage === "vn_assets" || detail.resourcePage === "memory" ? detail.resourcePage : "main");
         }
         if(nextAppId==="facing")setFacingInitMeetingId(typeof detail.facingMeetingId==="string"?detail.facingMeetingId:null);
+        setStoryReturnChatSessionId(nextAppId === "story" && activeAppRef.current === "chat"
+          && typeof detail.returnChatSessionId === "string" ? detail.returnChatSessionId : null);
         setActiveApp(nextAppId as DesktopIconId);
         if (detail.sessionId) setChatInitSessionId(detail.sessionId);
         else setChatInitSessionId(null);
@@ -3526,7 +3591,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     // 文件夹一致性收拾（空夹解散、成员与页面/dock 去重、无 tile 的夹补 tile）
     const sane = sanitizeDesktopFolders(nextFolders, normalizedLayout, nextDock, normalizedWidgets);
     // 损失对账：导入前拥有、导入后哪儿都不在的已知图标，就近铺回页面
-    const customIconIds = getInstalledCustomIconIds();
+    const additionalIconIds = getAdditionalDesktopIconIds();
     const placedAfter = new Set<DesktopIconId>([
       ...getDesktopIconLayoutItems(sane.layout).map(ic => ic.id),
       ...nextDock,
@@ -3534,7 +3599,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     ]);
     for (const id of ownedBefore) {
       if (placedAfter.has(id)) continue;
-      if (!(id in ICONS) && !customIconIds.has(id)) continue;
+      if (!(id in ICONS) && !additionalIconIds.has(id)) continue;
       placeIconOnAvailablePage(sane.layout, normalizedWidgets, { id, row: 1, col: 1 }, 1);
     }
     dockRef.current = nextDock;
@@ -3966,6 +4031,17 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
   }, []);
 
+  function closeStoryApp(): void {
+    const session = storyReturnChatSessionId ? findChatSessionById(storyReturnChatSessionId) : null;
+    setStoryReturnChatSessionId(null);
+    if (session && sessionMatchesChatScope(session, loadChatScope())) {
+      setChatInitSessionId(session.id);
+      setActiveApp("chat");
+      return;
+    }
+    setActiveApp(null);
+  }
+
   function renderAppBody() {
     if (!activeApp || !activeIcon) {
       return null;
@@ -4086,7 +4162,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
     }
 
     if (activeApp === "story") {
-      return <StoryApp onClose={() => setActiveApp(null)} />;
+      return <StoryApp onClose={closeStoryApp} />;
     }
 
     if (activeApp === "facing") {
@@ -4122,8 +4198,18 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
       return <GameHubApp onClose={() => setActiveApp(null)} />;
     }
 
-    if (activeApp === "mixology") {
-      return <MixologyApp onClose={() => setActiveApp(null)} />;
+    const mixSessionId = activeApp ? mixSessionIdFromIconId(activeApp) : null;
+    if (activeApp === "mixology" || mixSessionId) {
+      const shortcutIds = [
+        ...getDesktopIconLayoutItems(layout).map(icon => icon.id),
+        ...dock,
+        ...Object.values(folders).flatMap(folder => folder.icons),
+      ].flatMap(id => {
+        const sessionId = mixSessionIdFromIconId(id);
+        return sessionId ? [sessionId] : [];
+      });
+      return <MixologyApp key={activeApp} initialSessionId={mixSessionId}
+        shortcutIds={shortcutIds} onToggleSessionShortcut={toggleMixSessionShortcut} onClose={() => setActiveApp(null)} />;
     }
 
     if (activeApp === "appmarket") {

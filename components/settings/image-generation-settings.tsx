@@ -6,10 +6,12 @@ import type { ImageGenerationSettings as ImageGenerationSettingsType, NovelAiPre
 import {
     DEFAULT_IMAGE_GENERATION_SETTINGS,
     DEFAULT_NOVELAI_PRESET,
+    loadApiConfigs,
     loadImageGenerationSettings,
     loadUserIdentities,
     saveImageGenerationSettings,
 } from "@/lib/settings-storage";
+import { determineBaseUrl } from "@/lib/api-helpers";
 import type { UserIdentity } from "@/components/settings/user-identity";
 import { CHAT_ALT_ACCOUNTS_UPDATED_EVENT, loadChatAltAccounts, resolveChatAltAccountIdentity } from "@/lib/chat-alt-account-storage";
 import { resolveFaceCrop, normalizeFaceCrop, type FaceCrop } from "@/lib/face-crop";
@@ -270,6 +272,20 @@ export function ImageGenerationSettings() {
         const newPreset = { ...activeOpenAiPreset, id: newId, name: `${activeOpenAiPreset.name || "默认方案"}（副本）` };
         persist({ ...settings, openaiPresets: [...openaiPresets, newPreset], activeOpenAiPresetId: newId, requestMode: newPreset.requestMode, apiKey: newPreset.apiKey, baseUrl: newPreset.baseUrl, model: newPreset.model, size: newPreset.size, quality: newPreset.quality, extraPrompt: newPreset.extraPrompt });
     }, [activeOpenAiPreset, openaiPresets, persist, settings]);
+
+    const importTextApiPreset = (configId: string) => {
+        const config = loadApiConfigs().find(item => item.id === configId);
+        if (!config || ["Google", "Anthropic"].includes(config.provider)) return;
+        const baseUrl = determineBaseUrl(config).trim().replace(/\/chat\/completions\/?$/i, "");
+        if (!baseUrl || !config.apiKey.trim()) return;
+        const preset: OpenAiImagePreset = {
+            id: `preset_openai_${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
+            name: `${config.name || config.provider} · 生图`,
+            baseUrl, apiKey: config.apiKey, model: "", requestMode: "server", size: "auto", quality: "auto", extraPrompt: "",
+        };
+        const { id: _id, name: _name, ...connection } = preset;
+        persist({ ...settings, ...connection, openaiPresets: [...openaiPresets, preset], activeOpenAiPresetId: preset.id });
+    };
 
     const deleteOpenAiPreset = useCallback(() => {
         if (openaiPresets.length <= 1) return;
@@ -1001,6 +1017,16 @@ export function ImageGenerationSettings() {
                                     {openaiPresets.length > 1 && <button type="button" onClick={() => setPendingDeleteOpenAiPresetId(activeOpenAiPresetId)} className="ui-btn ui-btn-danger min-h-11 !px-3 !py-2 text-xs flex items-center gap-1"><Trash2 size={14} />删除预设</button>}
                                 </div>
                             </div>
+                            <label className="flex flex-col gap-1">
+                                <span className="menu-desc">从文字 API 方案新建生图预设</span>
+                                <Select value="" onChange={event => importTextApiPreset(event.target.value)}>
+                                    <option value="">选择文字 API 方案</option>
+                                    {loadApiConfigs().filter(item => !["Google", "Anthropic"].includes(item.provider)
+                                        && determineBaseUrl(item).trim() && item.apiKey.trim())
+                                        .map(item => <option key={item.id} value={item.id}>{item.name || item.provider}</option>)}
+                                </Select>
+                                <small className="menu-desc">复制地址和密钥到独立预设，再选择支持生图的模型。</small>
+                            </label>
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                 <div className="flex flex-col gap-1">
                                     <span className="menu-desc ml-1">当前预设</span>

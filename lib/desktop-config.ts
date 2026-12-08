@@ -45,7 +45,17 @@ export function createFolderIconId(): FolderIconId {
   return `folder:${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export type DesktopIconId = IconId | CustomAppIconId | FolderIconId;
+export type MixSessionIconId = `mix_session:${string}`;
+
+export function toMixSessionIconId(sessionId: string): MixSessionIconId {
+  return `mix_session:${sessionId}`;
+}
+
+export function mixSessionIdFromIconId(id: string): string | null {
+  return id.startsWith("mix_session:") ? id.slice("mix_session:".length) || null : null;
+}
+
+export type DesktopIconId = IconId | CustomAppIconId | FolderIconId | MixSessionIconId;
 
 export type IconPosition = { id: DesktopIconId; row: number; col: number };
 

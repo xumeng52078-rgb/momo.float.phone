@@ -1,7 +1,9 @@
+import { isNativeMemorySourceDeleted } from "./memory-source-deletions";
+import { noteReactionMemoryId } from "./personal-note-reaction-storage";
 import { loadCharacters } from "./character-storage";
 import { createOrGetSession, hydrateChatStorage, pushChatMessage } from "./chat-storage";
 import { kvClaim } from "./kv-db";
-import { DEFAULT_NOTE_REACTION_PREMISE, generatePersonalNoteReaction, savePersonalNoteReaction } from "./personal-note-reactions";
+import { generatePersonalNoteReaction, savePersonalNoteReaction } from "./personal-note-reactions";
 import { loadPersistedPersonalNoteTimerSettings, noteTimerClaimPrefix } from "./personal-note-timer-settings";
 import { loadPersistedPersonalNotes, type PersonalNote } from "./personal-notes-storage";
 import { resolveUserIdentity } from "./settings-storage";
@@ -62,7 +64,7 @@ export async function runPersonalNoteTimerCheck(): Promise<void> {
           if (!ready || controller.signal.aborted) continue;
           const prepareMessage = ready.settings.remember && ready.settings.sendMessage;
           const reaction = await generatePersonalNoteReaction(identityId, [note.id], characterId,
-            DEFAULT_NOTE_REACTION_PREMISE, controller.signal, () => {}, { note: ready.note, prepareMessage });
+            "", controller.signal, () => {}, { note: ready.note, prepareMessage });
           const current = await eligible(latest.note, characterId);
           if (!current || controller.signal.aborted) continue;
           const remember = current.settings.remember;
@@ -71,11 +73,13 @@ export async function runPersonalNoteTimerCheck(): Promise<void> {
           if (!reaction.proactiveMessage) continue;
           await hydrateChatStorage();
           const afterSave = await eligible(latest.note, characterId);
-          if (!afterSave?.settings.remember || !afterSave.settings.sendMessage || controller.signal.aborted) continue;
+          if (!afterSave?.settings.remember || !afterSave.settings.sendMessage || controller.signal.aborted
+            || isNativeMemorySourceDeleted(characterId, { sourceApp: "diary", id: noteReactionMemoryId(reaction.id) })) continue;
           const session = createOrGetSession(characterId, null);
           const message = pushChatMessage({
             role: "assistant", sessionId: session.id,
             senderName: reaction.characterName, content: reaction.proactiveMessage,
+            mediaData: { personalNoteReactionId: reaction.id },
           });
           window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: session.id, messages: [message] } }));
         } catch {

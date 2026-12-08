@@ -762,6 +762,7 @@ export async function generateImageFromConfiguredApi(params: {
   referenceSelection?: ImageReferenceSelection;
   explicitReferenceImage?: string;
   explicitReferenceImages?: readonly { dataUrl: string; label: string }[];
+  composition?: "no-people" | "explicit-people";
   portraitOutput?: boolean;
   landscapeOutput?: boolean;
   /** Caller owns blob persistence (e.g. facing assets). */
@@ -775,6 +776,11 @@ export async function generateImageFromConfiguredApi(params: {
 
   const description = params.description.trim();
   if (!description) return null;
+  const composition = params.composition === "no-people"
+    ? "【构图要求】这是无人空景。只画描述中的场景与物件，不出现人物、脸、身体局部、倒影或剪影。此要求优先于风格预设。"
+    : params.composition === "explicit-people"
+      ? "【构图要求】只画画面描述明确要求出镜的人，不要根据拍摄者、发帖者、文案或风格预设添加任何人；人物未被明确要求出镜时只画景物。"
+      : "";
 
   // NovelAI 模式
   if (settings.provider === "novelai") {
@@ -809,7 +815,11 @@ export async function generateImageFromConfiguredApi(params: {
       .join(", ");
     if (anchorPrompt) positiveParts.push(anchorPrompt);
     if (activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
+    if (composition) positiveParts.push(composition);
     const fullPrompt = positiveParts.join(", ");
+    const requestPreset = params.composition === "no-people"
+      ? { ...activePreset, negativePrompt: [activePreset.negativePrompt, "person, people, human, 1girl, 1boy, face, human silhouette"].filter(Boolean).join(", ") }
+      : activePreset;
 
     const novelAiRequestMode = settings.novelai?.requestMode || settings.requestMode;
     const novelAiCustomUrl = settings.novelai?.customUrlEnabled
@@ -819,8 +829,8 @@ export async function generateImageFromConfiguredApi(params: {
       throw new Error("请填写 NovelAI 自定义 URL。");
     }
     const data = novelAiRequestMode === "direct"
-      ? await generateNovelAiDirect({ apiKey: naiApiKey, customUrl: novelAiCustomUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal })
-      : await generateNovelAiViaServer({ apiKey: naiApiKey, customUrl: novelAiCustomUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal });
+      ? await generateNovelAiDirect({ apiKey: naiApiKey, customUrl: novelAiCustomUrl, preset: requestPreset, prompt: fullPrompt, signal: params.signal })
+      : await generateNovelAiViaServer({ apiKey: naiApiKey, customUrl: novelAiCustomUrl, preset: requestPreset, prompt: fullPrompt, signal: params.signal });
 
     throwIfAborted(params.signal);
     const mimeType = data.mimeType || "image/png";
@@ -902,9 +912,11 @@ export async function generateImageFromConfiguredApi(params: {
     .map(anchor => `${anchor.name || "特征"}：${anchor.description.trim()}`)
     .join("；");
   const userPrompt = includeUserReference && userIdentity
-    ? `【用户身份参考】${userIdentity.name}${userIdentity.gender && userIdentity.gender !== "保密" ? `，${userIdentity.gender}` : ""}。合照中必须保持用户与角色是两个不同人物，不得混脸。`
+    ? `【用户身份参考】${userIdentity.name}${userIdentity.gender && userIdentity.gender !== "保密" ? `，${userIdentity.gender}` : ""}。${params.composition === "explicit-people"
+      ? "只用于描述中出镜的用户，不因此添加其他人物。"
+      : "合照中必须保持用户与角色是两个不同人物，不得混脸。"}`
     : "";
-  const prompt = mergePrompt(
+  const prompt = mergePrompt(mergePrompt(
     [
       description,
       characterPrompt ? `【角色固定外观】${characterPrompt}` : "",
@@ -914,7 +926,7 @@ export async function generateImageFromConfiguredApi(params: {
       referenceInputs.length > 1 ? `【参考图说明】上传的是分格参考板，共 ${referenceInputs.length} 格；请按每格下方标签分别还原人物或物件，不要把不同格的身份混合。` : "",
     ].filter(Boolean).join("\n\n"),
     openaiSettings.extraPrompt,
-  );
+  ), composition);
 
   const data = openaiSettings.requestMode === "direct"
     ? await generateImageDirect({ settings: openaiSettings, prompt, referenceImageDataUrl, signal: params.signal })

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useContext } from "react";
-import { Plus, RefreshCw, Rss, AlertCircle, FileEdit, Trash2, X, Check } from "lucide-react";
+import { Plus, RefreshCw, Rss, AlertCircle, Copy, FileEdit, Trash2, X, Check } from "lucide-react";
 import { SettingsContext } from "../phone-settings-app";
 import type { ApiConfig } from "@/lib/settings-types";
 import { loadApiConfigs, removeApiConfigReferences, saveApiConfigs } from "@/lib/settings-storage";
@@ -91,6 +91,13 @@ export function ApiSettings() {
         );
         return () => setSubpageRightAction("api", null);
     }, [addConfig, setSubpageRightAction]);
+
+    const duplicateConfig = (config: ApiConfig) => {
+        const copy = { ...config, id: `config-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`, name: `${config.name || config.provider}（副本）` };
+        persist([...configs, copy]);
+        setIsNewConfig(true);
+        setEditingId(copy.id);
+    };
 
     const updateConfig = (id: string, updates: Partial<ApiConfig>) => {
         persist(configs.map(c => c.id === id ? { ...c, ...updates } : c));
@@ -263,6 +270,10 @@ export function ApiSettings() {
                                     className="ui-link-btn"
                                 >
                                     <FileEdit size={18} />
+                                </button>
+                                <button type="button" aria-label={`复制 ${config.name || config.provider}`} title="复制方案"
+                                    onClick={(event) => { event.stopPropagation(); duplicateConfig(config); }} className="ui-link-btn">
+                                    <Copy size={17} />
                                 </button>
                                 <button
                                     type="button"

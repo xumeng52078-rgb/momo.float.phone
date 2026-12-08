@@ -2,24 +2,29 @@
 
 import { loadPersonalNoteRemember, savePersonalNoteRemember } from "@/lib/personal-note-timer-settings";
 import { useEffect, useId, useRef, useState } from "react";
-import { BookOpenText, ChevronLeft, Eye, Send, X } from "lucide-react";
+import { BookOpenText, ChevronLeft, Eye, Send, Settings2, X } from "lucide-react";
 import { ChatFallbackAvatar } from "@/components/chat/chat-fallback-avatar";
 import { loadCharacters } from "@/lib/character-storage";
 import { resolveChatCharacterAvatar } from "@/lib/chat-storage";
 import { loadPersonalNotes, type PersonalNote, type PersonalNoteKind } from "@/lib/personal-notes-storage";
 import {
-  DEFAULT_NOTE_REACTION_PREMISE, createNoteReactionId, generatePersonalNoteReaction, loadPersonalNoteContacts,
-  loadPersonalNoteReactions, PERSONAL_NOTE_REACTIONS_EVENT, personalNoteTitle, savePersonalNoteReaction, sharePersonalNotes, type NoteReaction,
+  NOTE_PEEK_PREMISES, createNoteReactionId, deletePersonalNoteReaction, hasNoteReactionMemory,
+  personalNoteMemoryExcerpt, generatePersonalNoteReaction, loadPersonalNoteContacts,
+  loadPersonalNoteReactions, PERSONAL_NOTE_REACTIONS_EVENT, personalNoteTitle, savePersonalNoteReaction, sharePersonalNotes, type NoteReaction, type NotePeekMode,
 } from "@/lib/personal-note-reactions";
+
+import { loadPersonalNotePeekPreferences } from "@/lib/personal-note-peek-preferences";
+import { NotePeekSettings, useNoteReactionPaperFont } from "./note-peek-settings";
 
 type Mode = "peek" | "share";
 export type NoteAction = { mode: Mode; selectedId?: string; kind: PersonalNoteKind };
 
 type ReactionPresentation = Pick<NoteReaction, "characterName" | "notes" | "premise" | "text"> & {
-  createdAt?: string; stopped?: boolean;
+  createdAt?: string; stopped?: boolean; mode?: NotePeekMode;
 };
 
 function ReactionPaper({ entry, running = false }: { entry: ReactionPresentation; running?: boolean }) {
+  const font = useNoteReactionPaperFont();
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -36,13 +41,13 @@ function ReactionPaper({ entry, running = false }: { entry: ReactionPresentation
         </div>
       </div>
       <div className="note-reaction-context">
-        <p>{entry.premise}</p>
+        <p>{entry.mode && <strong>{entry.mode === "online" ? "线上查看" : "线下翻看"} · </strong>}{entry.premise}</p>
         <details>
           <summary>{`看了 ${entry.notes.length} 条手记`}</summary>
           <ul>{entry.notes.map(note => <li key={note.id}><time dateTime={note.date}>{note.date}</time> {note.title}</li>)}</ul>
         </details>
       </div>
-      <div ref={scroller} className="note-reaction-writing" tabIndex={0} aria-label="心声正文" onScroll={event => {
+      <div ref={scroller} className="note-reaction-writing" style={font} tabIndex={0} aria-label="心声正文" onScroll={event => {
         const node = event.currentTarget;
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 32;
       }}>
@@ -116,11 +121,12 @@ export function PersonalNoteActionDialog({ action, identityId, onClose, onNotice
   const [characterId, setCharacterId] = useState("");
   const [query, setQuery] = useState("");
   const [premiseInput, setPremise] = useState("");
+  const [mode, setMode] = useState<NotePeekMode>(() => loadPersonalNotePeekPreferences().mode);
   const [remember, setRemember] = useState(loadPersonalNoteRemember);
   const [stage, setStage] = useState<"select" | "running" | "result">("select");
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<ReactionPresentation | null>(null);
-  const [pendingSave, setPendingSave] = useState<NoteReaction | null>(null);
+  const [pendingSave, setPendingSave] = useState<(NoteReaction & { memoryExcerpt?: string }) | null>(null);
   const [error, setError] = useState("");
   const isPeek = action.mode === "peek";
   const [catalog] = useState(() => {
@@ -170,7 +176,7 @@ export function PersonalNoteActionDialog({ action, identityId, onClose, onNotice
     return next;
   });
 
-  const persist = async (entry: NoteReaction) => {
+  const persist = async (entry: NoteReaction & { memoryExcerpt?: string }) => {
     controller.current = null;
     setResult(entry);
     setPendingSave(entry);
@@ -204,7 +210,7 @@ export function PersonalNoteActionDialog({ action, identityId, onClose, onNotice
     const entry = {
       characterName: recipient.name,
       notes: notes.filter(note => selection.has(note.id)).map(note => ({ id: note.id, kind: note.kind, title: personalNoteTitle(note), date: note.date })),
-      premise: premiseInput.trim() || DEFAULT_NOTE_REACTION_PREMISE, text: "",
+      premise: premiseInput.trim() || NOTE_PEEK_PREMISES[mode], text: "", mode,
     };
     setResult(entry);
     setStage("running");
@@ -213,7 +219,7 @@ export function PersonalNoteActionDialog({ action, identityId, onClose, onNotice
         if (run.signal.aborted) return;
         liveText.current = text;
         setResult(previous => previous ? { ...previous, text } : previous);
-      });
+      }, undefined, mode);
       await persist(reaction);
       setStage("result");
     } catch (reason) {
@@ -224,7 +230,8 @@ export function PersonalNoteActionDialog({ action, identityId, onClose, onNotice
         } else {
           const partial = {
             ...entry, id: createNoteReactionId(), characterId: recipient.id, identityId,
-            createdAt: new Date().toISOString(), text: liveText.current, stopped: true,
+            createdAt: new Date().toISOString(), text: liveText.current, stopped: true, trigger: "manual" as const,
+            memoryExcerpt: personalNoteMemoryExcerpt(notes.filter(note => selection.has(note.id))),
           };
           try { await persist(partial); }
           catch (saveError) { setError(saveError instanceof Error ? saveError.message : "保存失败，请重试。"); }
@@ -280,8 +287,13 @@ export function PersonalNoteActionDialog({ action, identityId, onClose, onNotice
               {shownCharacters.length === 0 && <p className="note-reaction-soft">{characters.length ? "没有匹配的角色" : "暂无可选角色"}</p>}
             </div>
             {isPeek && <>
+              <label className="note-action-field">偷看方式
+                <select value={mode} onChange={event => setMode(event.target.value === "online" ? "online" : "offline")}>
+                  <option value="online">线上查看</option><option value="offline">线下翻看</option>
+                </select>
+              </label>
               <label className="note-action-field">偷看的情境
-                <textarea maxLength={240} rows={2} placeholder={DEFAULT_NOTE_REACTION_PREMISE}
+                <textarea maxLength={240} rows={2} placeholder={NOTE_PEEK_PREMISES[mode]}
                   value={premiseInput} onChange={event => setPremise(event.target.value)} />
               </label>
               <label className="note-action-check note-action-remember">
@@ -318,6 +330,30 @@ export function PersonalNoteActionDialog({ action, identityId, onClose, onNotice
 
 export function PersonalNoteReactionHistory({ identityId, onBack }: { identityId: string | null; onBack: () => void }) {
   const [active, setActive] = useState<NoteReaction | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  function closeRecord() {
+    if (deleting) return;
+    setActive(null);
+    setConfirmDelete(false);
+    setDeleteError("");
+  }
+
+  async function removeRecord() {
+    if (!active || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await deletePersonalNoteReaction(active, identityId);
+      setActive(null);
+      setConfirmDelete(false);
+    } catch (cause) { setDeleteError(cause instanceof Error ? cause.message : "删除失败，请重试。"); }
+    finally { setDeleting(false); }
+  }
+
   let items: NoteReaction[] = [];
   let error = "";
   const [, refresh] = useState(0);
@@ -330,30 +366,44 @@ export function PersonalNoteReactionHistory({ identityId, onBack }: { identityId
   catch (reason) { error = reason instanceof Error ? reason.message : "读取失败，请重试。"; }
   return (
     <section className="diary-app diary-entry-app note-reaction-history">
-      <header className="diary-app-header" inert={Boolean(active)}>
+      <header className="diary-app-header" inert={Boolean(active || settingsOpen)}>
         <button type="button" className="diary-icon-btn" onClick={onBack} aria-label="返回"><ChevronLeft size={20} /></button>
         <div><h1>他的偷看观后感</h1></div>
+        <button type="button" className="diary-icon-btn" aria-label="观后感设置" onClick={() => setSettingsOpen(true)}><Settings2 size={19}/></button>
       </header>
-      <main className="diary-entry-main" inert={Boolean(active)}>
+      <main className="diary-entry-main" inert={Boolean(active || settingsOpen)}>
         {error ? <p className="note-action-error" role="alert">{error}</p> : items.length
           ? <div className="diary-entry-list">
             {items.map(entry => <button type="button" className="diary-entry-card" key={entry.id} onClick={() => setActive(entry)}>
               <strong>{entry.characterName}</strong>
               <span className="diary-entry-card-text">{entry.text.slice(0, 95)}</span>
               <span className="diary-entry-card-meta">
-                <span>{entry.notes.length} 条手记</span>
+                <span>{[entry.mode === "online" ? "线上" : entry.mode === "offline" ? "线下" : "", entry.trigger === "automatic" ? "主动" : "", `${entry.notes.length} 条手记`].filter(Boolean).join(" · ")}</span>
                 <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleDateString("zh-CN")}</time>
               </span>
             </button>)}
           </div> : <div className="diary-entry-empty"><BookOpenText size={32} strokeWidth={1.5} /><h2>还没有偷看观后感</h2></div>}
       </main>
-      {active && <div className="nw-modal-backdrop note-action-overlay" onClick={() => setActive(null)}>
+      {settingsOpen && <NotePeekSettings onClose={() => setSettingsOpen(false)}/>}
+      {active && <div className="nw-modal-backdrop note-action-overlay" onClick={closeRecord}>
         <section className="note-action-dialog note-reaction-paper" role="dialog" aria-modal="true" aria-label="偷看观后感"
-          onClick={event => event.stopPropagation()} onKeyDown={event => { if (event.key === "Escape") setActive(null); }}>
+          onClick={event => event.stopPropagation()} onKeyDown={event => { if (event.key === "Escape") closeRecord(); }}>
           <header className="note-action-header"><h2>偷看观后感</h2>
-            <button type="button" className="diary-icon-btn" aria-label="关闭" autoFocus onClick={() => setActive(null)}><X size={19} /></button>
+            <button type="button" className="diary-icon-btn" aria-label="关闭" autoFocus disabled={deleting} onClick={closeRecord}><X size={19} /></button>
           </header>
           <ReactionPaper entry={active} />
+          {confirmDelete && <p className="note-action-error">删除这条观后感及其关联的角色记忆？日记原文会保留。</p>}
+          {deleteError && <p role="alert" className="note-action-error">{deleteError}</p>}
+          <footer className="note-action-footer">
+            {confirmDelete ? <>
+              <button type="button" className="note-action-back" disabled={deleting} onClick={() => setConfirmDelete(false)}>取消</button>
+              <button type="button" className="diary-entry-confirm-btn" disabled={deleting}
+                onClick={() => void removeRecord()}>{deleting ? "删除中…" : "确认删除记录与记忆"}</button>
+            </> : <>
+              <span>{hasNoteReactionMemory(active) ? "已记入角色短期记忆" : "未计入角色短期记忆"}</span>
+              <button type="button" className="note-action-back" onClick={() => setConfirmDelete(true)}>删除记录</button>
+            </>}
+          </footer>
         </section>
       </div>}
     </section>

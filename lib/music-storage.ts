@@ -103,6 +103,7 @@ export async function updateTrackMeta(trackId: string, updates: Partial<MusicTra
 
 export async function markTrackPlayed(trackId: string, playedAt = new Date().toISOString()): Promise<void> {
     await updateTrackMeta(trackId, { lastPlayedAt: playedAt });
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("music-library-updated"));
 }
 
 export async function toggleLike(trackId: string): Promise<boolean> {

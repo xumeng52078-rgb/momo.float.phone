@@ -351,6 +351,8 @@ export type CharacterBinding = {
 // Overall binding configuration
 export type BindingConfig = {
     globalDefaults: BindingSlot;
+    /** Include global world books alongside the effective local selection. Defaults to true. */
+    stackGlobalWorldBooks?: boolean;
     /** App-level defaults shared by every character; character app overrides still win. */
     appDefaults?: Partial<Record<string, BindingSlot>>;
     characterBindings: CharacterBinding[];

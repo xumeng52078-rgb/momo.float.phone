@@ -10,17 +10,20 @@ import {
     createWorldBook,
     parseWorldBookFromJson,
     loadBindingConfig,
+    saveBindingConfig,
     UNSUPPORTED_IMPORT_FORMAT,
 } from "@/lib/settings-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import type { WorldBookConfig, WorldBookEntry, WorldBookFolder } from "@/lib/settings-types";
 import { SettingsContext } from "../phone-settings-app";
 import { BottomSheet, ConfirmDialog, TextExpandModal } from "@/components/ui/modal";
+import { Toggle } from "@/components/ui/form";
 import { SwipeActionRow, useSwipeActions } from "@/components/ui/swipe-actions";
 import { notifyMascotPageContext } from "@/lib/mascot-events";
 
 export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {}) {
     const [books, setBooks] = useState<WorldBookConfig[]>([]);
+    const [stackGlobalWorldBooks, setStackGlobalWorldBooks] = useState(() => loadBindingConfig().stackGlobalWorldBooks !== false);
     const [folders, setFolders] = useState<WorldBookFolder[]>([]);
     const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(new Set());
     const [activeBookId, setActiveBookId] = useState<string>("");
@@ -44,6 +47,13 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
             setActiveBookId(loaded[0]?.id || "");
         }
         setIsLoaded(true);
+    }, []);
+
+    useEffect(() => {
+        const sync = () => setStackGlobalWorldBooks(loadBindingConfig().stackGlobalWorldBooks !== false);
+        sync();
+        window.addEventListener("settings-bindings-updated", sync);
+        return () => window.removeEventListener("settings-bindings-updated", sync);
     }, []);
 
     const persist = useCallback((newBooks: WorldBookConfig[]) => {
@@ -95,7 +105,7 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
             const boundCharProfiles: string[] = [];
             // Check global defaults
             if (bindingConfig.globalDefaults.worldBookIds?.includes(activeBookId)) {
-                boundNames.push("全局默认");
+                boundNames.push(stackGlobalWorldBooks ? "全局共享" : "全局默认");
             }
             // Check character bindings
             for (const cb of bindingConfig.characterBindings) {
@@ -144,7 +154,7 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
                 fields: {},
             });
         }
-    }, [viewMode, activeBookId, books, ctxRefreshKey, isActive]);
+    }, [viewMode, activeBookId, books, ctxRefreshKey, isActive, stackGlobalWorldBooks]);
 
     // Reset mascot context on unmount
     useEffect(() => {
@@ -579,6 +589,19 @@ export function WorldBookManager({ isActive = true }: { isActive?: boolean } = {
                     <div className="flex items-center">
                         <h2 className="m-0 mx-2 ts-28 font-bold italic leading-none text-black">Worldbooks</h2>
                         <button type="button" className="worldbook-add-folder" onClick={addFolder}><FolderPlus size={15} />新建分组</button>
+                    </div>
+
+                    <div className="menu-group">
+                        <label className="menu-item">
+                            <span className="menu-label-group">
+                                <span className="menu-label">全局世界书叠加</span>
+                                <span className="menu-desc">开启后，全局勾选的世界书会加入所有角色的世界书，同一本只用一份。关闭后，全局世界书仅作为默认绑定。</span>
+                            </span>
+                            <span className="menu-right">
+                                <Toggle checked={stackGlobalWorldBooks}
+                                    onChange={enabled => saveBindingConfig({ ...loadBindingConfig(), stackGlobalWorldBooks: enabled })} />
+                            </span>
+                        </label>
                     </div>
 
                     {books.length === 0 ? (

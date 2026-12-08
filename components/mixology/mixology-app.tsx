@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, Martini, MoreHorizontal, Pencil, Play, Plug, Plus, RefreshCw, Share2, SlidersHorizontal, Trash2, Upload, Users, Wine, X } from "lucide-react";
+    Archive, ChevronLeft, Copy, Download, GlassWater, ImageDown, Martini, MoreHorizontal, Pencil, Play, Plug, Plus, RefreshCw, Share2, SlidersHorizontal, Pin, PinOff, Trash2, Upload, Users, Wine, X } from "lucide-react";
 import {
     clearMixMaterialPublished,
     clearMixRecipePublished,
@@ -89,8 +89,13 @@ type MixTab = "menu" | "hall" | "bar" | "cabinet" | "games";
 
 // ── 主组件 ──
 
-export function MixologyApp({ onClose }: { onClose: () => void }) {
-    const [tab, setTab] = useState<MixTab>("bar");
+export function MixologyApp({ onClose, initialSessionId, shortcutIds, onToggleSessionShortcut }: {
+    onClose: () => void;
+    initialSessionId?: string | null;
+    shortcutIds: readonly string[];
+    onToggleSessionShortcut: (sessionId: string) => void;
+}) {
+    const [tab, setTab] = useState<MixTab>(initialSessionId ? "games" : "bar");
     const [cabinet, setCabinet] = useState<MixMaterial[]>(() => loadMixCabinet());
     const [recipes, setRecipes] = useState<MixRecipe[]>(() => loadMixRecipes());
     const [sessions, setSessions] = useState<MixSession[]>(() => loadMixSessions());
@@ -134,7 +139,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
     const [nameSheetOpen, setNameSheetOpen] = useState(false);
     const [recipeName, setRecipeName] = useState("");
     const [openingPicker, setOpeningPicker] = useState<MixRecipe | null>(null);
-    const [playing, setPlaying] = useState<string | null>(null);
+    const [playing, setPlaying] = useState<string | null>(initialSessionId ?? null);
     const [toast, setToast] = useState("");
     const [wheelIndex, setWheelIndex] = useState(0);
     const wheelRef = useRef<HTMLDivElement | null>(null);
@@ -875,6 +880,8 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             sessions.map((session) => {
                                 const sessionCardId = mixSlotFirstId(session.recipe.slots, "character");
                                 const card = sessionCardId ? cabinet.find((m) => m.id === sessionCardId) : null;
+                                const pinned = shortcutIds.includes(session.id);
+                                const shortcutLabel = pinned ? "从桌面移除" : "添加到桌面";
                                 return (
                                     <div className="mix-session-row" key={session.id} onClick={() => setPlaying(session.id)}>
                                         {card?.cover ? (
@@ -887,6 +894,19 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                                             <div className="mix-session-name">{session.charName} · {session.recipe.name}</div>
                                             <div className="mix-session-sub">{mixRoundCount(session.turns)} 轮 · {formatMixTime(session.updatedAt)}</div>
                                         </div>
+                                        <button
+                                            type="button"
+                                            className="mix-icon-btn"
+                                            onClick={event => {
+                                                event.stopPropagation();
+                                                onToggleSessionShortcut(session.id);
+                                                showToast(pinned ? "已从桌面移除" : "已添加到桌面");
+                                            }}
+                                            aria-label={shortcutLabel}
+                                            title={shortcutLabel}
+                                        >
+                                            {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                                        </button>
                                         <button
                                             type="button"
                                             className="mix-icon-btn"

@@ -20,6 +20,7 @@ export type ListeningRoom = {
 
 // A live room belongs to this phone realm; reload/switch does not revive a stale invitation.
 let room: ListeningRoom | null = null;
+let latestSongSwitch = 0;
 const listeners = new Set<() => void>();
 function emit() { listeners.forEach(listener => listener()); }
 if (typeof window !== "undefined") {
@@ -178,6 +179,7 @@ export function startDirectListeningRoom(
 
 export function leaveListeningRoom(sessionId: string) {
     if (getListeningRoom()?.sessionId !== sessionId) return;
+    latestSongSwitch += 1;
     const current = room!;
     endRoom(current);
     room = current.isGroup && joinedIds(current).length ? { ...current, userJoined: false, members: current.members?.map(m => ({ ...m, rankStarted: false })) } : null;
@@ -249,6 +251,29 @@ export function listeningRoomPrompt(characterId: string, sessionId?: string): st
     return `${facts ? facts + "\n" : ""}你正在与用户一起听歌。${track ? `当前${snapshot?.isPlaying ? "播放" : "暂停"}：${track.title} · ${track.artist}。` : "尚未播放歌曲。"}换歌、歌曲结束或暂停不结束一起听，无需重新邀请；仅任一方主动退出才结束。${sharedEffect}具体歌词仅以用户分享的歌词卡或输入文字为准。继续当前对话；想结束时自然说明并附[一起听:${current.id}:退出]。`;
 }
 
+function switchListeningSong(existing: ListeningRoom, song: string | undefined, actorId?: string) {
+    const [title, artist] = (song || "").split("|").map(value => value.trim());
+    const bridge = getMusicControlBridge();
+    if (!title || !bridge || existing.userJoined === false) return;
+    if (existing.isGroup && !existing.members?.some(member => member.characterId === actorId && member.status === "joined")) return;
+
+    const switchId = ++latestSongSwitch;
+    const canPlay = () => switchId === latestSongSwitch && room?.id === existing.id && room.status === "joined"
+        && room.userJoined !== false && (!room.isGroup
+            || Boolean(room.members?.some(member => member.characterId === actorId && member.status === "joined")));
+    void bridge.playByQuery(title, artist, canPlay).then(({ ok, track }) => {
+        if (!ok || !track || !canPlay() || !room) return;
+        room = { ...room, song: { title: track.title, artist: track.artist, coverUrl: track.coverUrl } };
+        emit();
+        pushChatMessage({
+            sessionId: existing.sessionId,
+            role: "system",
+            content: `一起听正在播放《${track.title}》${track.artist ? " · " + track.artist : ""}。`,
+        });
+        window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId: existing.sessionId } }));
+    }).catch(() => {});
+}
+
 export function applyListeningRoomReply(text: string, sessionId: string, actorId?: string, batchId?: string): string {
     const cleaned = text.replace(/\[一起听邀请(?::([^\]\n]*))?\]/g, (_, song: string | undefined) => {
         const session = loadChatSessions().find(item => item.id === sessionId);
@@ -258,24 +283,7 @@ export function applyListeningRoomReply(text: string, sessionId: string, actorId
             const existing = getListeningRoom();
             if (existing?.isGroup && existing.sessionId === sessionId) {
                 if (existing.status === "joined") {
-                    const [title, artist] = (song || "").split("|").map(value => value.trim());
-                    if (title) {
-                        const bridge = getMusicControlBridge();
-                        if (bridge) {
-                            void bridge.playByQuery(title, artist).then(res => {
-                                if (res.ok && res.track) {
-                                    room = { ...existing, song: { title: res.track.title, artist: res.track.artist, coverUrl: res.track.coverUrl } };
-                                    emit();
-                                    pushChatMessage({
-                                        sessionId,
-                                        role: "system",
-                                        content: `一起听正在播放《${res.track.title}》${res.track.artist ? " · " + res.track.artist : ""}。`,
-                                    });
-                                    window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
-                                }
-                            });
-                        }
-                    }
+                    switchListeningSong(existing, song, actorId);
                     return "";
                 }
                 respondGroupListeningMember(existing.id, sessionId, actorId, "接受", batchId);
@@ -300,29 +308,8 @@ export function applyListeningRoomReply(text: string, sessionId: string, actorId
                 window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
                 return "";
             }
-            if (current.status === "invited" && current.initiator === "character") return "";
-            // 已在连线中时平滑切歌，不解散房间，不重复发邀请卡片
-            if (current.status === "joined") {
-                const [title, artist] = (song || "").split("|").map(value => value.trim());
-                if (title) {
-                    const bridge = getMusicControlBridge();
-                    if (bridge) {
-                        void bridge.playByQuery(title, artist).then(res => {
-                            if (res.ok && res.track) {
-                                room = { ...current, song: { title: res.track.title, artist: res.track.artist, coverUrl: res.track.coverUrl } };
-                                emit();
-                                pushChatMessage({
-                                    sessionId,
-                                    role: "system",
-                                    content: `一起听正在播放《${res.track.title}》${res.track.artist ? " · " + res.track.artist : ""}。`,
-                                });
-                                window.dispatchEvent(new CustomEvent("chat-messages-updated", { detail: { sessionId } }));
-                            }
-                        });
-                    }
-                }
-                return "";
-            }
+            if (current.status === "joined") switchListeningSong(current, song);
+            return "";
         }
         const invitation = inviteListeningRoom(sessionId, session.contactId);
         const snapshot = getMusicControlBridge()?.getState();

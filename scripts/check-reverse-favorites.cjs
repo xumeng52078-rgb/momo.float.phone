@@ -36,6 +36,17 @@ async function main(){
  const beforeNoVision=calls.length,captureCount=captures.length;settings.saveApiConfigs([{...settings.loadApiConfigs()[0],enableImageRecognition:false}]);await drive();assert.equal(captures.length,captureCount);assert.ok(calls.slice(beforeNoVision).every(call=>typeof call.content==='string'));assert.ok(calls.slice(beforeNoVision).some(call=>JSON.stringify(call.data).includes('未开启识图')));
  hold=true;const beforeStop=calls.length;let stoppedJob;await act(async()=>{stoppedJob=latest.start();await tick();});for(let i=0;i<100&&!calls.slice(beforeStop).some(call=>call.kind==='favorites');i++)await act(async()=>tick());await act(async()=>{await latest.stop();await stoppedJob;});assert.equal(latest.session.status,'stopped');assert.ok(!latest.session.tasks.some(task=>task.kind==='favorite'));hold=false;
  await storage.updateReverseSettings(scope,value=>({...value,characters:{a:{modes:{favorites:'locked'}}}}));assert.deepEqual(await helpers.reverseAllowedFavorites('a',scope),[]);
- await act(async()=>root.unmount());console.log('PASS reverse real favorites: scope/authorization, current-screen cards only, bounded actual opens/expand, multimodal screenshot messages, temporary raster cleanup, records, one optional category/page change, no-vision fallback, abort and privacy lock.');
+ await act(async()=>root.unmount());
+ const profile=theme.readThemeProfile();
+ theme.writeThemeProfile({...profile,iconSkins:{...profile.iconSkins,favorites:mediaId}});
+ const homeRoot=createRoot(document.getElementById('root'));
+ const { ReversePhoneApp }=load('components/checkphone/reverse-phone-app.tsx');
+ await act(async()=>{homeRoot.render(React.createElement(ReversePhoneApp,{onClose(){},initialCharacterId:'a'}));await tick();});
+ const favoritesIcon=document.querySelector('[data-rp-target="app:favorites"]');
+ assert.ok(favoritesIcon,'the Favorites icon is present on the actual reverse phone desktop');
+ assert.equal(favoritesIcon.querySelector('img'),null,'Favorites has its standard glyph even with a custom desktop skin');
+ assert.equal(favoritesIcon.querySelector('span.icon-glyph-box svg.icon-glyph path').getAttribute('d'),require('@mdi/js').mdiBookmark);
+ await act(async()=>homeRoot.unmount());
+ console.log('PASS reverse real favorites: scope/authorization, current-screen cards only, bounded actual opens/expand, multimodal screenshot messages, temporary raster cleanup, records, one optional category/page change, no-vision fallback, abort and privacy lock.');
 }
 main().then(()=>process.exit(0)).catch(error=>{console.error(error.stack??error);process.exit(1);});

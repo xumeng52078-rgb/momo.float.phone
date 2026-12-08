@@ -18,6 +18,7 @@ import {
     loadApiConfigs,
     loadBindingConfig,
     loadWorldBooks,
+    mergeGlobalWorldBookIds,
     saveBindingConfig,
     saveApiConfigs,
     setCharacterBinding,
@@ -227,7 +228,8 @@ export function QuickActionFloat({ combined = false }: { combined?: boolean } = 
         [characters, selectedCharId]
     );
     const selectedWorldBookIds = currentSlot.worldBookIds || [];
-    const selectedWorldBookNames = selectedWorldBookIds.map(id => itemName(worldBooks, id)).filter(Boolean);
+    const activeWorldBookNames = mergeGlobalWorldBookIds(config, selectedWorldBookIds)
+        .map(id => itemName(worldBooks, id)).filter(Boolean);
     const inheritedApiName = scope === "character" ? itemName(apiConfigs, config.globalDefaults.apiConfigId) : "";
     const inheritedWorldBookNames = scope === "character"
         ? (config.globalDefaults.worldBookIds || []).map(id => itemName(worldBooks, id)).filter(Boolean)
@@ -847,7 +849,7 @@ export function QuickActionFloat({ combined = false }: { combined?: boolean } = 
                                 disabled={characterDisabled}
                                 onClick={() => updateWorldBooks([])}
                             >
-                                <span>{selectedWorldBookIds.length === 0 ? inheritWorldBookLabel : selectedWorldBookNames.join("、")}</span>
+                                <span>{selectedWorldBookIds.length === 0 ? inheritWorldBookLabel : activeWorldBookNames.join("、")}</span>
                                 {selectedWorldBookIds.length === 0 ? <Check size={15} /> : null}
                             </button>
                             {worldBooks.length === 0 ? (

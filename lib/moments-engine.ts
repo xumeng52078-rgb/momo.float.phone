@@ -52,7 +52,8 @@ import { bgSetInterval } from "./bg-timer";
 import { sendBrowserNotification } from "./browser-notification";
 import { buildTwoLevelMomentThreads } from "./moments-comment-threading";
 import { DEFAULT_MOMENTS_BILINGUAL_PROMPT, resolveBilingualPrompt } from "./bilingual-prompt-defaults";
-import { generateImageFromConfiguredApi } from "./image-generation-service";
+import { generateMomentPhoto, isMomentEmptyScene } from "./moment-photo-generation";
+import { descriptionNeedsUserReference } from "./image-reference-selection";
 import { isAbortError, throwIfAborted } from "./abort-utils";
 import { getChatImageFromIndexedDB, saveChatImageToIndexedDB } from "./chat-asset-storage";
 import {
@@ -307,7 +308,7 @@ async function triggerAIPost(characterId: string): Promise<void> {
         // Append trigger instruction
         llmMessages.push({
             role: "user",
-            content: "请发一条朋友圈。",
+            content: "请发一条朋友圈。配图为可选项。如果是景物、食物或物件特写，优先保持无人空景，用[照片:无人空景:描述]，不要为使用参考图而加人物。实际入镜才写[照片:角色出镜:描述]、[照片:用户出镜:描述]或[照片:两人同框:描述]。有路人但没有这两位时用[照片:不使用参考图:描述]。",
             _debugMeta: { marker: "moments_trigger" },
         });
 
@@ -329,7 +330,7 @@ async function triggerAIPost(characterId: string): Promise<void> {
                 .catch(err => console.warn("[Moments] Action dispatch failed:", err));
         }
 
-        const parsed = parseMomentPostResponse(postText);
+        const parsed = parseMomentPostResponse(postText, input.userIdentity?.name, character.name);
         if (!parsed) return;
 
         // 内容去重：生图前先判重，命中直接丢弃（防止同一内容经多路径重复入库）
@@ -353,6 +354,7 @@ async function triggerAIPost(characterId: string): Promise<void> {
             content: parsed.content,
             photoDescription: parsed.photoDescription,
             photoUseReferenceImage: parsed.photoUseReferenceImage === true,
+            photoNoPeople: parsed.photoNoPeople,
             photoUseUserReferenceImage: parsed.photoUseUserReferenceImage === true,
             photoGenerationStatus: parsed.photoDescription ? "pending" : undefined,
             visibility,
@@ -1146,39 +1148,35 @@ export function onUserComment(postId: string): void {
 
 // ── Response Parser ──
 
-export function parseMomentPostResponse(rawText: string): {
+export function parseMomentPostResponse(rawText: string, userName?: string, characterName?: string): {
     content: string;
     photoDescription?: string;
     photoUseReferenceImage?: boolean;
     photoUseUserReferenceImage?: boolean;
+    photoNoPeople?: boolean;
 } | null {
     const blockMatch = rawText.match(/\[朋友圈\]\s*([\s\S]*?)\s*\[\/朋友圈\]/);
     const text = blockMatch ? blockMatch[1] : rawText;
-
-    const explicitPhotoMatch = text.match(/\[照片[:：]\s*(使用参考图|不使用参考图)\s*[:：]\s*([\s\S]*?)\]/);
-    const legacyPhotoMatch = explicitPhotoMatch ? null : text.match(/\[照片[:：]\s*([\s\S]*?)\]/);
-    const photoDescription = explicitPhotoMatch
-        ? explicitPhotoMatch[2].trim()
-        : legacyPhotoMatch ? legacyPhotoMatch[1].trim() : undefined;
-    const photoUseReferenceImage = explicitPhotoMatch
-        ? explicitPhotoMatch[1] === "使用参考图"
-        : legacyPhotoMatch
-            ? /(?:自拍|对镜拍|selfie)/i.test(photoDescription || "")
-            : false;
-    // This is the permission gate. The image service reads the bound identity
-    // and decides from the text-model-authored description whether the user is
-    // actually present, so scenery/object photos do not receive the user face.
-    const photoUseUserReferenceImage = Boolean(photoDescription);
-
-    const content = text
-        .replace(/\[照片[:：]\s*(?:使用参考图|不使用参考图)\s*[:：]\s*[\s\S]*?\]/g, "")
-        .replace(/\[照片[:：]\s*[\s\S]*?\]/g, "")
-        .replace(/\[朋友圈\]|\[\/朋友圈\]/g, "")
-        .trim();
-
+    const photo = text.match(/\[照片[:：]\s*(?:(无人空景|角色出镜|用户出镜|两人同框|使用参考图|不使用参考图)\s*[:：]\s*)?([^\]]+)\]/);
+    const photoDescription = photo?.[2].trim();
+    const mode = photo?.[1];
+    const photoNoPeople = Boolean(photoDescription && (mode === "无人空景" || isMomentEmptyScene(photoDescription)));
+    const legacyCharacterVisible = Boolean(photoDescription && (
+        /自拍|对镜拍|\bselfie\b|(?:角色本人|发帖人)(?:正)?(?:出镜|站|坐|露脸)/i.test(photoDescription)
+        || (characterName && photoDescription.split(characterName).slice(1).some(rest =>
+            /^(?:[，, ：:]\s*)?(?:的(?:侧脸|正脸|背影|身影)|(?:正|也|在)?(?:站|坐|躺|蹲|牵手|出镜|露脸))/.test(rest)))
+    ));
+    const photoUseReferenceImage = Boolean(photoDescription && !photoNoPeople && (
+        mode === "角色出镜" || mode === "两人同框"
+        || ((!mode || mode === "使用参考图") && legacyCharacterVisible)
+    ));
+    const photoUseUserReferenceImage = Boolean(photoDescription && !photoNoPeople && (
+        mode === "用户出镜" || mode === "两人同框"
+        || (mode === "使用参考图" && descriptionNeedsUserReference(photoDescription, userName))
+    ));
+    const content = text.replace(/\[照片[:：]\s*[^\]]*\]/g, "").replace(/\[朋友圈\]|\[\/朋友圈\]/g, "").trim();
     if (!content) return null;
-
-    return { content, photoDescription, photoUseReferenceImage, photoUseUserReferenceImage };
+    return { content, photoDescription, photoUseReferenceImage, photoUseUserReferenceImage, photoNoPeople };
 }
 
 // ── Helpers ──
@@ -1198,19 +1196,24 @@ export function attachMomentPhotoInBackground(
     void (async () => {
         let photoUrl: string | undefined;
         let photoGenerationPrompt: string | undefined;
+        let usedReference: boolean | undefined;
         let errorMessage: string | undefined;
         let aborted = false;
         try {
-            const generated = await generateMomentPhotoUrl(description, characterId, useReferenceImage, useUserReferenceImage, signal);
+            const post = loadMomentPosts().find(item => item.id === postId);
+            const generated = await generateMomentPhotoUrl(
+                description, characterId, useReferenceImage, useUserReferenceImage, signal, post?.photoNoPeople, post?.userIdentityId,
+            );
             photoUrl = generated?.url;
             photoGenerationPrompt = generated?.prompt;
+            usedReference = generated?.usedReferenceImage;
         } catch (error) {
             aborted = isAbortError(error);
             errorMessage = error instanceof Error ? error.message : String(error);
         }
         const reason = errorMessage || "生图配置未启用或生成失败";
         updateMomentPost(postId, photoUrl
-            ? { photoUrl, photoGenerationPrompt, photoGenerationStatus: "generated", photoGenerationError: undefined }
+            ? { photoUrl, photoGenerationPrompt, photoGenerationUsedReference: usedReference, photoGenerationStatus: "generated", photoGenerationError: undefined }
             : { photoGenerationStatus: "failed", photoGenerationError: reason });
         dispatchMomentsUpdated();
         // 失败时只在当下弹一次提示（卡片上不再挂红字），中断不算失败
@@ -1226,32 +1229,18 @@ function dispatchMomentPhotoGenerationFailed(message: string): void {
 }
 
 export async function generateMomentPhotoUrl(
-    description: string,
-    characterId: string,
-    useReferenceImage: boolean,
-    useUserReferenceImage: boolean,
-    signal?: AbortSignal,
-): Promise<{ url: string; prompt: string } | undefined> {
-    try {
-        throwIfAborted(signal);
-        const generated = await generateImageFromConfiguredApi({
-            description,
-            characterId,
-            appId: "moments",
-            useReferenceImage,
-            includeUserReferenceImage: useUserReferenceImage ? undefined : false,
-            signal,
-        });
-        throwIfAborted(signal);
-        if (!generated) return undefined;
-        const assetId = await saveChatImageToIndexedDB(generated.blob);
-        throwIfAborted(signal);
-        return { url: `asset://${assetId}`, prompt: generated.prompt };
-    } catch (error) {
-        if (isAbortError(error)) throw error;
-        console.warn("[Moments] Image generation failed:", error);
-        return undefined;
-    }
+    description: string, characterId: string, useReferenceImage: boolean,
+    useUserReferenceImage: boolean, signal?: AbortSignal, noPeople?: boolean, identityId?: string,
+): Promise<{ url: string; prompt: string; usedReferenceImage: boolean } | undefined> {
+    throwIfAborted(signal);
+    const generated = await generateMomentPhoto(description, {
+        characterId, identityId, characterReference: useReferenceImage, userReference: useUserReferenceImage, noPeople, signal,
+    });
+    throwIfAborted(signal);
+    if (!generated) return undefined;
+    const assetId = await saveChatImageToIndexedDB(generated.blob);
+    throwIfAborted(signal);
+    return { url: `asset://${assetId}`, prompt: generated.prompt, usedReferenceImage: generated.usedReferenceImage };
 }
 
 function getUserName(characterId?: string): string {

@@ -69,10 +69,21 @@ async function main(){
  for(const [label,event]of [['网页','onOpenCustomPlusAction'],['他来查岗','onReversePhone'],['剧情入口','onToggleOfflineMode'],['语音通话','onStartVoiceCall']]){
   await act(async()=>composer().querySelector('.chat-plus-menu [aria-label="'+label+'"]').click());assert.equal(events.at(-1)[0],event);
  }
+ assert.ok(composer().querySelector('[aria-label="语音消息"]'));
+ assert.equal(composer().querySelector('[aria-label="发送"]'),null,'empty iMessage has one voice action in the trailing slot');
+ await act(async()=>composer().querySelector('[aria-label="语音消息"]').click());
+ assert.deepEqual(events.at(-1),['onOpenRichModal','voice_msg']);
  const input=composer().querySelector('textarea'),inputProps=input[Object.keys(input).find(k=>k.startsWith('__reactProps$'))];
  await act(async()=>inputProps.onChange({target:{value:'正常发送测试',style:{},scrollHeight:22}}));
  assert.equal(composer().querySelector('[aria-label="发送"]').disabled,false,'typing must enable send');
+ assert.equal(composer().querySelector('[aria-label="语音消息"]'),null,'send replaces voice while composing');
  await act(async()=>composer().querySelector('[aria-label="发送"]').click());assert.ok(events.some(e=>e[0]==='send'&&e[1]==='正常发送测试'));
+ await render({isGenerating:true});
+ assert.ok(composer().querySelector('[aria-label="停止本轮生成"]'));
+ assert.equal(composer().querySelector('[aria-label="语音消息"]'),null);
+ await act(async()=>composer().querySelector('[aria-label="停止本轮生成"]').click());
+ assert.equal(events.at(-1)[0],'onStopGeneration');
+ await render({isGenerating:false});
  await act(async()=>{Object.assign(viewport,{height:400,offsetTop:100});viewport.dispatchEvent(new window.Event('resize'));await tick();});
  assert.equal(composer().style.getPropertyValue('--chat-composer-limit'),'200px');assert.equal(composer().style.getPropertyValue('--chat-composer-bottom'),'344px');
  scale=.8;top=20;await act(async()=>{viewport.offsetTop=20;viewport.height=300;viewport.dispatchEvent(new window.Event('scroll'));await tick();});assert.equal(composer().style.getPropertyValue('--chat-composer-limit'),'188px','scaled CSS pixels');

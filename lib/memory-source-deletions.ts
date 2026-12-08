@@ -6,7 +6,7 @@ import type { NativeTimelineEntry } from "./short-term-assembler";
 export const MEMORY_SOURCE_DELETIONS_PREFIX = "ai_phone_memory_source_deletions_v1:";
 registerDynamicPrefix(MEMORY_SOURCE_DELETIONS_PREFIX);
 
-export type DeletedMemorySource = Pick<NativeTimelineEntry, "sourceApp" | "sessionId" | "id">;
+export type DeletedMemorySource = Pick<NativeTimelineEntry, "sourceApp" | "sourceDetail" | "sessionId" | "id">;
 type Deletions = { sources: DeletedMemorySource[]; memoryIds: string[] };
 const cache = new Map<string, { raw: string | null; value: Deletions; eventKeys: Set<string> }>();
 

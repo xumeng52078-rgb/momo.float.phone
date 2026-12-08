@@ -1086,10 +1086,18 @@ export function setCharacterBinding(config: BindingConfig, binding: CharacterBin
     return { ...config, characterBindings: newBindings };
 }
 
+/** Global and local selections may refer to the same book. Keep one copy by ID. */
+export function mergeGlobalWorldBookIds(config: BindingConfig, selectedIds?: readonly string[]): string[] {
+    const globalIds = config.globalDefaults.worldBookIds ?? [];
+    const activeIds = selectedIds?.length ? selectedIds : globalIds;
+    return [...new Set(config.stackGlobalWorldBooks === false ? activeIds : [...globalIds, ...activeIds])];
+}
+
 /**
  * Cascade resolution: global defaults → APP defaults → character defaults → character APP overrides.
  * Effective priority: character binding > APP binding > global binding.
  * undefined/empty fields mean "inherit from parent level".
+ * The effective world-book selection can also include the global books.
  */
 export function resolveBinding(
     config: BindingConfig,
@@ -1124,10 +1132,8 @@ export function resolveBinding(
         applySlot(config.appDefaults[appId]!, false);
     }
 
-    if (!characterId) return resolved;
-
     // Apply character defaults
-    const charBinding = config.characterBindings.find(b => b.characterId === characterId);
+    const charBinding = characterId ? config.characterBindings.find(b => b.characterId === characterId) : undefined;
     if (charBinding) {
         applySlot(charBinding.defaults);
     }
@@ -1137,6 +1143,8 @@ export function resolveBinding(
         applySlot(charBinding.appOverrides[appId]!, false);
     }
 
+    const worldBookIds = mergeGlobalWorldBookIds(config, resolved.worldBookIds);
+    resolved.worldBookIds = worldBookIds.length ? worldBookIds : undefined;
     return resolved;
 }
 

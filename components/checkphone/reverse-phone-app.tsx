@@ -1,10 +1,11 @@
 "use client";
 
+import { IconGlyph } from "@/components/icon-glyph";
 import { isAbortError } from "@/lib/abort-utils";
 import { bgSetTimeout } from "@/lib/bg-timer";
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { Bookmark, BookOpen, Globe, LockKeyhole, MessageCircle, ShoppingBag, Settings, History, ChevronLeft } from "lucide-react";
+import { BookOpen, Globe, LockKeyhole, MessageCircle, ShoppingBag, Settings, History, ChevronLeft } from "lucide-react";
 import { loadCharacters } from "@/lib/character-storage";
 import { loadShoppingState } from "@/lib/shopping-storage";
 import { loadBooks } from "@/lib/reading-storage";
@@ -21,7 +22,7 @@ import { useReversePhone, type ReverseScreen } from "./use-reverse-phone";
 import "@/styles/reverse-phone.css";
 
 const PhoneChatApp = dynamic(() => import("@/components/chat/phone-chat-app").then(module => module.PhoneChatApp), { ssr: false });
-const ICONS = { chat: MessageCircle, shopping: ShoppingBag, browser: Globe, reading: BookOpen, favorites: Bookmark };
+const ICONS = { chat: MessageCircle, shopping: ShoppingBag, browser: Globe, reading: BookOpen };
 
 function Avatar({ src, name }: { src?: string | null; name: string }) {
   return <span className="rp-avatar">{src ? <img src={src} alt={name} onError={event => { event.currentTarget.style.display = "none"; }} /> : name.slice(0, 1)}</span>;
@@ -74,7 +75,7 @@ export function ReversePhoneApp({ initialCharacterId, resumeSessionId, autoConti
   const characters = loadCharacters(), character = characters.find(item => item.id === (run.running ? run.session?.characterId : run.characterId));
   const settings = loadReverseSettings(scope);
   const records = useReverseRecords(scope);
-  useEffect(() => { let live = true; void getThemeAssetMap([theme.wallpaperAssetId, ...(["chat","shopping","reading","favorites"] as const).map(app=>theme.iconSkins[app])].filter((id): id is string => !!id)).then(value => { if (live) setAssets(value); }); return () => { live = false; }; }, [theme]);
+  useEffect(() => { let live = true; void getThemeAssetMap([theme.wallpaperAssetId, ...(["chat","shopping","reading"] as const).map(app=>theme.iconSkins[app])].filter((id): id is string => !!id)).then(value => { if (live) setAssets(value); }); return () => { live = false; }; }, [theme]);
   useEffect(() => { if (!run.toast) return; const timer = setTimeout(() => run.setToast(""), 2600); return () => clearTimeout(timer); }, [run.toast]);
   useEffect(()=>{
     if(run.running)started.current=true;
@@ -112,7 +113,27 @@ export function ReversePhoneApp({ initialCharacterId, resumeSessionId, autoConti
                 {run.screen.app === "desktop" ? <div className="rp-desktop">
                   {theme.wallpaperAssetId && assets[theme.wallpaperAssetId] && <div className="rp-wallpaper" style={{ backgroundImage: `url(${assets[theme.wallpaperAssetId]})`, backgroundPosition: `${theme.wallpaperX}% ${theme.wallpaperY}%`, backgroundSize: "cover", transform: `scale(${theme.wallpaperScale / 100})`, filter: `blur(${theme.wallpaperBlur}px)`, opacity: theme.wallpaperOpacity }} />}
                   <div className="rp-owner"><Avatar src={scope.userAvatar} name={scope.userName} /><h2>{scope.userName}的手机</h2><p>{run.running ? run.session?.origin === "stealth" ? "角色正在自主查看" : "正在共享屏幕" : "邀请角色来看看你的手机"}</p></div>
-                  <div className="rp-app-grid">{(Object.keys(REVERSE_APPS) as ReverseApp[]).map(app => { const Icon = ICONS[app], skin = app === "browser" ? undefined : theme.iconSkins[app]; return <button className={`rp-app-icon rp-icon-${app}`} data-rp-target={`app:${app}`} key={app} onClick={() => app === "browser" ? setPanel("browser") : app === "favorites" ? run.setScreen({app:"favorites"}) : run.setToast("选择角色后，点击下方开始查岗。浏览器可以直接进入编辑。") }><span>{skin && assets[skin] ? <img src={assets[skin]} alt="" /> : <Icon size={29} strokeWidth={1.7} />}</span><b>{REVERSE_APPS[app]}</b></button>; })}</div>
+                  <div className="rp-app-grid">
+                    {(Object.keys(REVERSE_APPS) as ReverseApp[]).map(app => {
+                      const Icon = app === "favorites" ? null : ICONS[app];
+                      const skin = app === "browser" || app === "favorites" ? undefined : theme.iconSkins[app];
+                      return (
+                        <button className={`rp-app-icon rp-icon-${app}`} data-rp-target={`app:${app}`} key={app}
+                          onClick={() => {
+                            if (app === "browser") setPanel("browser");
+                            else if (app === "favorites") run.setScreen({ app: "favorites" });
+                            else run.setToast("选择角色后，点击下方开始查岗。浏览器可以直接进入编辑。");
+                          }}>
+                          {Icon ? (
+                            <span>{skin && assets[skin] ? <img src={assets[skin]} alt="" /> : <Icon size={29} strokeWidth={1.7} />}</span>
+                          ) : (
+                            <span className="icon-glyph-box" aria-hidden><IconGlyph id="favorites" className="icon-glyph" /></span>
+                          )}
+                          <b>{REVERSE_APPS[app]}</b>
+                        </button>
+                      );
+                    })}
+                  </div>
                   {!run.running && <p className="rp-desktop-tip">应用权限在右上角设置中配置</p>}
                 </div> : <InspectionPage scope={scope} characterId={run.session?.characterId ?? run.characterId} screen={run.screen} onScreen={run.setScreen} onBack={back} />}
               </div>

@@ -218,24 +218,21 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         }
     }, []);
 
-    const loadAndPlay = useCallback(async (track: MusicTrack) => {
+    const loadAndPlay = useCallback(async (track: MusicTrack, canPlay?: () => boolean) => {
         const audio = audioRef.current;
-        if (!audio) return;
+        if (!audio || canPlay?.() === false) return false;
+
+        const online = track.id.startsWith("netease_");
+        const source = online ? await getNeteasePlayUrl(parseInt(track.id.replace("netease_", ""), 10))
+            : await getAudioBlob(track.id);
+        if (!source || canPlay?.() === false) return false;
 
         cleanupBlobUrl();
         audio.pause();
-
-        // Netease tracks: fetch play URL from API
-        if (track.id.startsWith("netease_")) {
-            const nid = parseInt(track.id.replace("netease_", ""), 10);
-            const playUrl = await getNeteasePlayUrl(nid);
-            if (!playUrl) return;
-            audio.src = playUrl;
+        if (typeof source === "string") {
+            audio.src = source;
         } else {
-            // Local tracks: load blob from IndexedDB
-            const blob = await getAudioBlob(track.id);
-            if (!blob) return;
-            const url = URL.createObjectURL(blob);
+            const url = URL.createObjectURL(source);
             blobUrlRef.current = url;
             audio.src = url;
             const playedAt = new Date().toISOString();
@@ -245,12 +242,12 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
         setCurrentTrack(track);
         setCurrentTime(0);
-
         try {
             await audio.play();
         } catch {
             // Autoplay blocked — user interaction needed
         }
+        return true;
     }, [cleanupBlobUrl]);
 
     const playTrack = useCallback((track: MusicTrack) => {
@@ -362,9 +359,8 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     const openFullPlayer = useCallback(() => { setFloatDismissed(false); setShowFullPlayer(true); }, []);
     const closeFullPlayer = useCallback(() => setShowFullPlayer(false), []);
 
-    const playResolvedTrack = useCallback(async (track: MusicTrack): Promise<{ ok: boolean; message: string; track?: MusicTrack }> => {
-        setFloatDismissed(false);
-        setQueueRaw(prev => prev.some(item => item.id === track.id) ? prev : [track, ...prev]);
+    const playResolvedTrack = useCallback(async (track: MusicTrack, canPlay?: () => boolean): Promise<{ ok: boolean; message: string; track?: MusicTrack }> => {
+        if (canPlay?.() === false) return { ok: false, message: "播放已取消" };
 
         if (track.id.startsWith("netease_")) {
             const nid = parseInt(track.id.replace("netease_", ""), 10);
@@ -383,20 +379,28 @@ export function MusicProvider({ children }: { children: ReactNode }) {
                 lyrics: lyricData.lyrics || track.lyrics,
                 tlyrics: lyricData.tlyrics || track.tlyrics,
             };
+            if (canPlay?.() === false) return { ok: false, message: "播放已取消" };
+            setQueueRaw(prev => prev.some(item => item.id === track.id) ? prev : [track, ...prev]);
             playUrl(url, resolvedTrack);
             return { ok: true, message: `正在播放「${resolvedTrack.title}」`, track: resolvedTrack };
         }
 
-        playTrack(track);
+        if (!await loadAndPlay(track, canPlay) || canPlay?.() === false) {
+            return { ok: false, message: "歌曲已不可播放或播放已取消" };
+        }
+        setFloatDismissed(false);
+        setQueueRaw(prev => prev.some(item => item.id === track.id) ? prev : [track, ...prev]);
         return { ok: true, message: `正在播放「${track.title}」`, track };
-    }, [playTrack, playUrl]);
+    }, [loadAndPlay, playUrl]);
 
-    const playByQuery = useCallback(async (query: string, artist?: string): Promise<{ ok: boolean; message: string; track?: MusicTrack }> => {
+    const playByQuery = useCallback(async (query: string, artist?: string, canPlay?: () => boolean): Promise<{ ok: boolean; message: string; track?: MusicTrack }> => {
+        if (canPlay?.() === false) return { ok: false, message: "播放已取消" };
         const found = await findPlayableMatch(query, artist);
+        if (canPlay?.() === false) return { ok: false, message: "播放已取消" };
         if (!found) return { ok: false, message: "没有找到可播放的音乐" };
         const { result, playUrl: onlineUrl } = found;
         if (result.source === "local" && result.localTrack) {
-            return playResolvedTrack(result.localTrack);
+            return playResolvedTrack(result.localTrack, canPlay);
         }
         if (result.source === "netease" && result.neteaseResult && onlineUrl) {
             const r = result.neteaseResult;
@@ -415,6 +419,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
                 liked: false,
                 addedAt: new Date().toISOString(),
             };
+            if (canPlay?.() === false) return { ok: false, message: "播放已取消" };
             setFloatDismissed(false);
             setQueueRaw(prev => prev.some(item => item.id === track.id) ? prev : [track, ...prev]);
             playUrl(onlineUrl, track);
