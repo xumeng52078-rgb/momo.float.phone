@@ -1,18 +1,14 @@
 "use client";
 
-import { Camera, Check, Link, User, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Camera, Check, Link, Loader2, Sparkles, User, X } from "lucide-react";
 import { Input } from "@/components/ui/form";
+import { loadCharacters } from "@/lib/character-storage";
+import { generateUserPersonaForCharacter } from "@/lib/user-persona-generator";
+import type { Character } from "@/lib/character-types";
+import type { UserIdentity } from "@/lib/user-identity-types";
 
-export type UserIdentity = {
-    id: string;
-    name: string;
-    avatarUrl?: string;
-    bio: string;
-    gender: string;
-    age: string;
-    occupation: string;
-    customSettings: string;
-};
+export type { UserIdentity };
 
 export function createEmptyUserIdentity(): UserIdentity {
     return {
@@ -62,6 +58,46 @@ export function UserIdentityEditorSheet({
     onCancel: () => void;
     onConfirm: () => void;
 }) {
+    // ── 按角色生成用户人设 ──
+    const [showCharacterPicker, setShowCharacterPicker] = useState(false);
+    const [characters, setCharacters] = useState<Character[]>([]);
+    const [generating, setGenerating] = useState(false);
+    const [genError, setGenError] = useState<string | null>(null);
+
+    // 打开选择器时才读角色列表（避免每次渲染都扫一遍存储）
+    useEffect(() => {
+        if (!showCharacterPicker) return;
+        setCharacters(loadCharacters());
+        setGenError(null);
+    }, [showCharacterPicker]);
+
+    const pickableCharacters = useMemo(
+        () => characters.filter(character => character.name?.trim()),
+        [characters],
+    );
+
+    async function handleGenerate(character: Character) {
+        setGenerating(true);
+        setGenError(null);
+        try {
+            const persona = await generateUserPersonaForCharacter(character.id);
+            // 只回填表单文字字段，头像保持用户自己的选择
+            onChange({
+                name: persona.name,
+                gender: persona.gender,
+                age: persona.age,
+                occupation: persona.occupation,
+                bio: persona.bio,
+                customSettings: persona.customSettings,
+            });
+            setShowCharacterPicker(false);
+        } catch (error) {
+            setGenError(error instanceof Error ? error.message : "生成失败，请重试。");
+        } finally {
+            setGenerating(false);
+        }
+    }
+
     return (
         <div className="modal-overlay modal-overlay-bottom">
             <div className="modal-sheet" data-ui="modal-sheet">
@@ -70,9 +106,20 @@ export function UserIdentityEditorSheet({
                         <X size={18} />
                     </button>
                     <span className="modal-header-title">{title}</span>
-                    <button type="button" onClick={onConfirm} className="modal-header-btn modal-header-btn-action" aria-label="保存">
-                        <Check size={18} />
-                    </button>
+                    <div className="flex items-center gap-1">
+                        <button
+                            type="button"
+                            onClick={() => setShowCharacterPicker(true)}
+                            className="modal-header-btn modal-header-btn-muted"
+                            aria-label="按角色生成用户人设"
+                            title="按角色生成用户人设"
+                        >
+                            <Sparkles size={18} />
+                        </button>
+                        <button type="button" onClick={onConfirm} className="modal-header-btn modal-header-btn-action" aria-label="保存">
+                            <Check size={18} />
+                        </button>
+                    </div>
                 </div>
 
                 <div className="modal-body hide-scrollbar flex flex-col gap-4 pb-10" data-ui="modal-body">
@@ -165,6 +212,85 @@ export function UserIdentityEditorSheet({
                     </div>
                 </div>
             </div>
+
+            {showCharacterPicker && (
+                <div
+                    className="modal-overlay modal-overlay-bottom"
+                    data-ui="modal"
+                    style={{ zIndex: 60 }}
+                    onClick={() => { if (!generating) setShowCharacterPicker(false); }}
+                >
+                    <div className="modal-sheet" data-ui="modal-sheet" onClick={(event) => event.stopPropagation()}>
+                        <div className="modal-header" data-ui="modal-header">
+                            <button
+                                type="button"
+                                onClick={() => { if (!generating) setShowCharacterPicker(false); }}
+                                className="modal-header-btn modal-header-btn-muted"
+                                aria-label="关闭"
+                            >
+                                <X size={18} />
+                            </button>
+                            <span className="modal-header-title">按角色生成用户人设</span>
+                            <span style={{ width: 28 }} />
+                        </div>
+                        <div className="modal-body hide-scrollbar flex flex-col gap-3 pb-10" data-ui="modal-body">
+                            <p className="menu-desc m-0">
+                                选一个角色，AI 会按 TA 的人设反推一份与之配套的「你」，自动填好名字、性别、年龄、职业、简介和自定义设定（头像不变）。
+                            </p>
+
+                            {generating ? (
+                                <div className="flex flex-col items-center gap-2 py-8">
+                                    <Loader2 size={22} className="animate-spin text-[var(--c-icon-active)]" />
+                                    <span className="menu-desc">正在生成用户人设…</span>
+                                </div>
+                            ) : pickableCharacters.length === 0 ? (
+                                <div className="ui-empty">
+                                    <div className="ui-icon-circle">
+                                        <User size={24} />
+                                    </div>
+                                    <span className="menu-label font-semibold">还没有角色</span>
+                                    <span className="menu-desc max-w-[240px]">先在角色应用里创建或导入一个角色，再回来生成。</span>
+                                </div>
+                            ) : (
+                                <div className="flex flex-col gap-2">
+                                    {pickableCharacters.map(character => (
+                                        <button
+                                            key={character.id}
+                                            type="button"
+                                            onClick={() => void handleGenerate(character)}
+                                            className="ui-config-card flex-row items-center gap-3 text-left"
+                                            style={{ padding: "10px 12px" }}
+                                        >
+                                            {character.avatar ? (
+                                                <img src={character.avatar} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" />
+                                            ) : (
+                                                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--c-page-body-bg)] text-[var(--c-icon)]">
+                                                    <User size={18} />
+                                                </div>
+                                            )}
+                                            <div className="min-w-0 flex flex-1 flex-col gap-[2px]">
+                                                <span className="truncate text-[calc(13.6px*var(--app-text-scale,1))] font-bold leading-tight text-[var(--c-text-title)]">
+                                                    {character.name}
+                                                </span>
+                                                <span className="menu-desc truncate">
+                                                    {character.briefPersona?.trim() || character.personality?.trim() || character.persona?.trim() || "暂无设定"}
+                                                </span>
+                                            </div>
+                                            <Sparkles size={16} className="shrink-0 text-[var(--c-icon-active)]" />
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
+                            {genError && (
+                                <div className="menu-desc rounded-[12px] bg-[var(--c-page-body-bg)] px-3 py-2 text-[var(--c-danger,#e5484d)]">
+                                    {genError}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

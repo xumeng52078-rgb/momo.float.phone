@@ -8,10 +8,10 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import {
     createEmptyUserIdentity,
     UserIdentityEditorSheet,
-    type UserIdentity,
 } from "./user-identity-editor-sheet";
+import type { UserIdentity } from "@/lib/user-identity-types";
 
-export type { UserIdentity } from "./user-identity-editor-sheet";
+export type { UserIdentity };
 
 const DEFAULT_IDENTITIES: UserIdentity[] = [
     {

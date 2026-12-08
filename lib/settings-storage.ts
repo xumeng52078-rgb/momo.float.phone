@@ -16,7 +16,7 @@ import type {
     Prompt,
     PromptOrderEntry,
 } from "./settings-types";
-import type { UserIdentity } from "@/components/settings/user-identity";
+import type { UserIdentity } from "./user-identity-types";
 import { createBuiltinPreset, BUILTIN_PRESET_VERSION } from "./builtin-preset";
 import { normalizeFaceCrop } from "./face-crop";
 import {
